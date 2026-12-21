@@ -31,7 +31,7 @@ public final class QPairLicenseActivity extends Activity {
         && getIntent() != null && getIntent().hasExtra(EXTRA_TEST_LICENSE)) {
       String testLicense = getIntent().getStringExtra(EXTRA_TEST_LICENSE);
       if (testLicense != null && !testLicense.trim().isEmpty()) {
-        QPairApplication.storeLicense(this, testLicense.trim());
+        QPairStore.saveLicense(this, testLicense.trim());
         restartApp();
         return;
       }
@@ -63,7 +63,7 @@ public final class QPairLicenseActivity extends Activity {
         input.setError("License key required");
         return;
       }
-      QPairApplication.storeLicense(this, license);
+      QPairStore.saveLicense(this, license);
       restartApp();
     });
     root.addView(activate);
