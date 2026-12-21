@@ -420,7 +420,7 @@ final class PackSupport {
     Entry(String name, int method, byte[] data) {
       this.name = name;
       this.method = method;
-      this.data = data;
+      this.data = data==null?new byte[0]:data.clone();
     }
   }
 
@@ -432,13 +432,35 @@ final class PackSupport {
 
   private PackSupport() {}
 
+
+    static void checkEntryName(String n) throws Exception {
+        if(n==null||n.isEmpty()||n.length()>1024||n.startsWith("/")
+          ||n.contains("\\")||n.contains("../")||n.equals("..")
+          ||n.indexOf(0)>=0) throw new java.io.IOException("bad entry");
+    }
+    static byte[] readLimited(java.io.InputStream in,long max)
+        throws Exception {
+        java.io.ByteArrayOutputStream o=new java.io.ByteArrayOutputStream();
+        byte[] b=new byte[8192]; int r; long n=0;
+        while((r=in.read(b))>=0){ n+=r;
+          if(n>max) throw new java.io.IOException("entry too large");
+          o.write(b,0,r); }
+        return o.toByteArray();
+    }
   static List<Entry> readZip(byte[] bytes) throws Exception {
     List<Entry> out = new ArrayList<>();
+        java.util.Set<String> seen=new java.util.HashSet<>();
+        long total=0;
     try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
       ZipEntry e;
       while ((e = zip.getNextEntry()) != null) {
         if (e.isDirectory()) continue;
-        out.add(new Entry(e.getName(), e.getMethod(), zip.readAllBytes()));
+                checkEntryName(e.getName());
+                if(!seen.add(e.getName()))
+                    throw new java.io.IOException("duplicate entry");
+                if(out.size()>=20000)
+                    throw new java.io.IOException("too many entries");
+        byte[] d=readLimited(zip,268435456L); total+=d.length; if(total>536870912L) throw new java.io.IOException("zip too large"); out.add(new Entry(e.getName(),e.getMethod(),d));
       }
     }
     return out;
@@ -447,7 +469,7 @@ final class PackSupport {
   static byte[] writeZip(List<Entry> entries) throws Exception {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-      for (Entry e : entries) {
+      java.util.Set<String> seen=new java.util.HashSet<>(); for (Entry e : entries) { checkEntryName(e.name); if(!seen.add(e.name)) continue; checkEntryName(e.name); if(!seen.add(e.name)) continue;
         ZipEntry entry = new ZipEntry(e.name);
         entry.setMethod(e.method == ZipEntry.STORED ? ZipEntry.STORED : ZipEntry.DEFLATED);
         if (entry.getMethod() == ZipEntry.STORED) {
@@ -517,6 +539,7 @@ final class PackSupport {
     sb.append("original_application=").append(originalApplication).append('\n');
     sb.append("original_launcher=").append(originalLauncher).append('\n');
     sb.append("cert_sha256=").append(certSha256).append('\n');
+        sb.append("build_hash=").append(Crypto.sha256Hex((packageName+"|"+originalApplication+"|"+String.join(",",payloadEntries)).getBytes(java.nio.charset.StandardCharsets.UTF_8))).append('\n');
     sb.append("required_installer=").append(requiredInstaller).append('\n');
     sb.append("strict=").append(strict ? "1" : "0").append('\n');
     sb.append("payload=").append(String.join(",", payloadEntries)).append('\n');

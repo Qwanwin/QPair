@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 set -a; . build/sample-pack.env; set +a
 PKG=io.qpair.sample
 
-QPAIR_MOCK_PORT=8765 python3 tools/mock_supabase.py > build/mock-emulator.log 2>&1 &
+QPAIR_MOCK_PORT=8765 QPAIR_MOCK_HOST=0.0.0.0 python3 tools/mock_supabase.py > build/mock-emulator.log 2>&1 &
 MOCK_PID=$!
 trap 'kill $MOCK_PID 2>/dev/null || true' EXIT
 for _ in $(seq 1 30); do

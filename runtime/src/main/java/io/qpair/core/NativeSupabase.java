@@ -107,13 +107,13 @@ public final class NativeSupabase {
    * {@link #lastError()} for the reason. The license and device id are
    * consumed inside native code.
    */
-  public static byte[] fetchKey(String appId, String license, String deviceId) {
+  public static byte[] fetchKey(String appId, String license, String deviceId, String sig, String build) {
     ensureLoaded();
-    return nativeFetchKey(appId, license, deviceId == null ? "" : deviceId, platform());
+    return nativeFetchKey(appId, license, deviceId==null?"":deviceId,platform(),sig==null?"":sig,build==null?"":build);
   }
 
   public static byte[] fetchKey(String appId, String license) {
-    return fetchKey(appId, license, "");
+    return fetchKey(appId,license,"","","");
   }
 
   public static String lastError() {
@@ -145,7 +145,7 @@ public final class NativeSupabase {
   private static native boolean nativeCheck();
   private static native String nativeVersion();
   private static native byte[] nativeFetchKey(String appId, String license, String deviceId,
-      String platform);
+      String platform, String sig, String build);
   private static native String nativeLastError();
   private static native boolean nativeVerifyConfigKey(byte[] pubKeyBytes);
   private static native String nativeIntegrityToken(String packageName, String certSha256,

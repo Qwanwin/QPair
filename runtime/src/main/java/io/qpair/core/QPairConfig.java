@@ -31,6 +31,7 @@ public final class QPairConfig {
   public final String originalApplication;
   public final String originalLauncher;
   public final String certSha256;
+  public final String buildHash;
   public final String requiredInstaller;
   public final boolean strict;
   public final List<String> payloadEntries;
@@ -43,6 +44,7 @@ public final class QPairConfig {
     originalApplication = p.getProperty("original_application", "");
     originalLauncher = p.getProperty("original_launcher", "");
     certSha256 = p.getProperty("cert_sha256", "").trim().toLowerCase();
+    buildHash=p.getProperty("build_hash","").trim().toLowerCase();
     requiredInstaller = p.getProperty("required_installer", "").trim();
     strict = "1".equals(p.getProperty("strict", "0").trim());
     payloadEntries = split(p.getProperty("payload", ""), ",");

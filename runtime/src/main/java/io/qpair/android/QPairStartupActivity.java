@@ -30,7 +30,7 @@ public class QPairStartupActivity extends Activity {
         license.putExtra(QPairLicenseActivity.EXTRA_ERROR,
             QPairApplication.failureMessage);
       }
-      if (getIntent() != null && getIntent().hasExtra(QPairLicenseActivity.EXTRA_TEST_LICENSE)) license.putExtra(QPairLicenseActivity.EXTRA_TEST_LICENSE, getIntent().getStringExtra(QPairLicenseActivity.EXTRA_TEST_LICENSE)); startActivity(license);
+      if (getIntent() != null && (getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0&&getIntent().hasExtra(QPairLicenseActivity.EXTRA_TEST_LICENSE)) license.putExtra(QPairLicenseActivity.EXTRA_TEST_LICENSE, getIntent().getStringExtra(QPairLicenseActivity.EXTRA_TEST_LICENSE)); startActivity(license);
     }
     finish();
   }

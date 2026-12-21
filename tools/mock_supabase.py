@@ -65,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/rest/v1/rpc/qpair_get_key_v2":
             self._json(404, {"message": "unknown rpc"})
             return
-        length = int(self.headers.get("Content-Length", "0"))
+        length=min(int(self.headers.get("Content-Length","0") or 0),65536)
         try:
             req = json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:
@@ -77,6 +77,13 @@ class Handler(BaseHTTPRequestHandler):
         app_id = req.get("p_app_id", "")
         license_key = req.get("p_license_key", "")
         device_id = req.get("p_device_id", "")
+        sig=req.get("p_sig_hash","")
+        build=req.get("p_build_hash","")
+        if len(device_id)<16 or len(device_id)>128:
+            self._json(401,{"message":"invalid license"}); return
+        for h in (sig,build):
+            if h and (len(h)!=64 or any(c not in "0123456789abcdef" for c in h.lower())):
+                self._json(401,{"message":"invalid license"}); return
         if app_id != APP_ID or not hmac.compare_digest(license_key, LICENSE):
             self._json(401, {"message": "invalid license"})
             return
@@ -84,8 +91,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(share) != 32:
             self._json(500, {"message": "mock key misconfigured"})
             return
-        if device_id:
-            DEVICES.add(hashlib.sha256(device_id.encode()).hexdigest())
+        DEVICES.add(hashlib.sha256(device_id.encode()).hexdigest())
         print(f"mock-supabase: activated app={app_id} "
               f"platform={req.get('p_platform', '')} devices={len(DEVICES)}",
               flush=True)
@@ -95,5 +101,5 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if not APP_ID or not LICENSE or not KEY_B64:
         raise SystemExit("set QPAIR_MOCK_APP_ID, QPAIR_MOCK_LICENSE, QPAIR_MOCK_KEY_B64")
-    print(f"mock-supabase listening on 0.0.0.0:{PORT} app={APP_ID}", flush=True)
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    print(f"mock-supabase listening on mock host:{PORT} app={APP_ID}", flush=True)
+    ThreadingHTTPServer((os.environ.get("QPAIR_MOCK_HOST","127.0.0.1"),PORT), Handler).serve_forever()

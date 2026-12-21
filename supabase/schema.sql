@@ -93,7 +93,9 @@ create or replace function public.qpair_get_key_v2(
   p_app_id text,
   p_license_key text,
   p_device_id text default '',
-  p_platform text default ''
+  p_platform text default '',
+  p_sig_hash text default '',
+  p_build_hash text default ''
 )
 returns jsonb
 language plpgsql
@@ -117,9 +119,27 @@ begin
      or p_license_key is null or length(p_license_key) < 8
      or length(p_license_key) > 512 then
     raise exception 'invalid license' using errcode = '28000';
-  end if;
+
+  if (v_license.expected_sig_hash is not null
+      and lower(v_license.expected_sig_hash) <> p_sig_hash)
+     or (v_license.expected_build_hash is not null
+      and lower(v_license.expected_build_hash) <> p_build_hash) then
+    raise exception 'invalid license' using errcode='28000';
+end if;
   p_device_id := coalesce(p_device_id, '');
   p_platform := left(coalesce(p_platform, ''), 64);
+  p_sig_hash := lower(left(coalesce(p_sig_hash,''),64));
+  p_build_hash := lower(left(coalesce(p_build_hash,''),64));
+  if length(coalesce(p_device_id,'')) < 16
+     or length(p_device_id) > 128
+     or p_device_id !~ '^[A-Za-z0-9._:-]+$'
+     or length(coalesce(p_app_id,'')) > 128
+     or length(coalesce(p_license_key,'')) > 256
+     or p_platform not in ('','android','desktop')
+     or (p_sig_hash <> '' and p_sig_hash !~ '^[0-9a-f]{64}$')
+     or (p_build_hash <> '' and p_build_hash !~ '^[0-9a-f]{64}$') then
+    raise exception 'invalid license' using errcode='28000';
+  end if;
 
   v_hash := encode(digest(p_license_key, 'sha256'), 'hex');
 
@@ -146,7 +166,7 @@ begin
 
   -- Device binding (PairIP-style): first sight of a device consumes a slot,
   -- later launches from the same device are free.
-  if length(p_device_id) > 0 then
+  if true then
     v_device_hash := encode(digest(p_device_id, 'sha256'), 'hex');
     if not exists (
       select 1 from public.qpair_activations
@@ -200,44 +220,9 @@ begin
 end;
 $$;
 
-revoke all on function public.qpair_get_key_v2(text, text, text, text) from public;
-grant execute on function public.qpair_get_key_v2(text, text, text, text)
+revoke all on function public.qpair_get_key_v2(text, text, text, text, text, text) from public;
+grant execute on function public.qpair_get_key_v2(text, text, text, text, text, text)
   to anon, authenticated;
 
--- v1 RPC kept for rollback reference only; anon access is revoked because it
--- returned the share unwrapped and bypassed device binding.
-create or replace function public.qpair_get_key(p_app_id text, p_license_key text)
-returns text
-language plpgsql
-security definer
-set search_path = public, extensions
-as $$
-declare
-  v_key_b64 text;
-begin
-  select key_b64 into v_key_b64
-    from public.qpair_licenses
-   where app_id = p_app_id
-     and license_key_hash = encode(digest(p_license_key, 'sha256'), 'hex')
-     and not revoked
-     and (expires_at is null or expires_at > now());
-  if v_key_b64 is null then
-    raise exception 'invalid license' using errcode = '28000';
-  end if;
-  return v_key_b64;
-end;
-$$;
-
-revoke all on function public.qpair_get_key(text, text) from public, anon, authenticated;
-
--- Example registration (values printed by the packer):
--- insert into public.qpair_licenses (app_id, license_key_hash, key_b64, max_devices)
--- values (
---   'com.example.app',
---   encode(digest('QPAIR-....license....', 'sha256'), 'hex'),
---   '<server share key_b64 from packer>',
---   3
--- );
---
--- Revoke a license:  update public.qpair_licenses set revoked = true where id = '...';
--- Free a device slot: delete from public.qpair_activations where id = '...';
+-- v1 removed: it returned the share unwrapped.
+drop function if exists public.qpair_get_key(text, text);

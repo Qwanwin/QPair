@@ -26,10 +26,10 @@ public final class QPairLicenseActivity extends Activity {
   public static final String EXTRA_TEST_LICENSE = "qpair_license";
 
   @Override protected void onCreate(Bundle saved) {
-    super.onCreate(saved);
+    super.onCreate(saved); getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
     if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
         && getIntent() != null && getIntent().hasExtra(EXTRA_TEST_LICENSE)) {
-      String testLicense = getIntent().getStringExtra(EXTRA_TEST_LICENSE);
+      String testLicense=(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0?getIntent().getStringExtra(EXTRA_TEST_LICENSE):null;
       if (testLicense != null && !testLicense.trim().isEmpty()) {
         QPairStore.saveLicense(this, testLicense.trim());
         activateAndLaunch();
@@ -51,7 +51,7 @@ public final class QPairLicenseActivity extends Activity {
         ? "Enter your license key to activate this app on this device."
         : error);
     root.addView(message);
-    EditText input = new EditText(this);
+    EditText input=new EditText(this); input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD); input.setSaveEnabled(false);
     input.setHint("License key");
     input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
     root.addView(input);

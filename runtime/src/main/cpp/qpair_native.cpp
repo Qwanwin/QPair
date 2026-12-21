@@ -548,7 +548,7 @@ Java_io_qpair_core_NativeSupabase_nativeIntegrityToken(JNIEnv* env, jclass,
 JNIEXPORT jbyteArray JNICALL
 Java_io_qpair_core_NativeSupabase_nativeFetchKey(JNIEnv* env, jclass, jstring appId,
                                                  jstring license, jstring deviceId,
-                                                 jstring platform) {
+                                                 jstring platform, jstring sig, jstring build) {
   if (!configured()) {
     setError("CONFIG: no Supabase link baked into the native library");
     return nullptr;
@@ -556,14 +556,14 @@ Java_io_qpair_core_NativeSupabase_nativeFetchKey(JNIEnv* env, jclass, jstring ap
   std::string app = fromJString(env, appId);
   std::string lic = fromJString(env, license);
   std::string device = fromJString(env, deviceId);
-  std::string plat = fromJString(env, platform);
+  std::string plat=fromJString(env,platform); std::string sigh=fromJString(env,sig); std::string buildh=fromJString(env,build);
   std::string url = decodeConfig(QPAIR_URL_ENC, QPAIR_URL_LEN) +
                     decodeConfig(QPAIR_RPC_ENC, QPAIR_RPC_LEN);
   std::string anon = decodeConfig(QPAIR_ANON_ENC, QPAIR_ANON_LEN);
   std::string json = "{\"p_app_id\":\"" + jsonEscape(app) +
                      "\",\"p_license_key\":\"" + jsonEscape(lic) +
                      "\",\"p_device_id\":\"" + jsonEscape(device) +
-                     "\",\"p_platform\":\"" + jsonEscape(plat) + "\"}";
+                     "\",\"p_platform\":\"" + jsonEscape(plat)+"\",\"p_sig_hash\":\""+jsonEscape(sigh)+"\",\"p_build_hash\":\""+jsonEscape(buildh)+"\"}";
   HttpResult http = httpPost(env, url, anon, json);
   secureZero(url); secureZero(anon); secureZero(json);
   if (!http.transportOk) {

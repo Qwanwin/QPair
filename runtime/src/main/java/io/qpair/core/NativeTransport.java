@@ -28,7 +28,7 @@ public final class NativeTransport {
   public static String post(String url, String anonKey, String jsonBody) {
     HttpURLConnection conn = null;
     try {
-      conn = (HttpURLConnection) new URL(url).openConnection();
+      java.net.URL u=new java.net.URL(url);if((!"https".equals(u.getProtocol())&&!("http".equals(u.getProtocol())&&("127.0.0.1".equals(u.getHost())||"10.0.2.2".equals(u.getHost())||"localhost".equals(u.getHost()))))||u.getHost()==null||u.getHost().isEmpty()||u.getUserInfo()!=null) throw new java.io.IOException("bad url");conn=(HttpURLConnection)u.openConnection();conn.setInstanceFollowRedirects(false);
       conn.setRequestMethod("POST");
       conn.setConnectTimeout(8000);
       conn.setReadTimeout(8000);

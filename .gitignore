@@ -19,3 +19,4 @@ qpair_config.h
 .env
 __pycache__/
 *.pyc
+*.p12

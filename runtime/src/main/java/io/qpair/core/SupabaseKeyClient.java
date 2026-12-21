@@ -29,10 +29,10 @@ public final class SupabaseKeyClient {
       throw new IllegalStateException(
           "LICENSE: set QPAIR_LICENSE_KEY (or QPAIR_KEY_B64 for offline dev)");
     }
-    return resolveKey(appId, license, desktopDeviceId());
+    return resolveKey(appId,license,desktopDeviceId(),"","");
   }
 
-  public static byte[] resolveKey(String appId, String license, String deviceId) {
+  public static byte[] resolveKey(String appId, String license, String deviceId, String sig, String build) {
     if (license == null || license.trim().isEmpty()) {
       throw new IllegalStateException("LICENSE: no license key provided");
     }
@@ -45,7 +45,7 @@ public final class SupabaseKeyClient {
     String lastError = "NETWORK: key fetch failed";
     for (long delay : backoffMs) {
       if (delay > 0) sleep(delay);
-      byte[] key = NativeSupabase.fetchKey(appId, license.trim(), deviceId);
+      byte[] key = NativeSupabase.fetchKey(appId,license.trim(),deviceId,sig,build);
       if (key != null && key.length == Crypto.KEY_BYTES) return key;
       if (key != null) Crypto.wipe(key);
       lastError = NativeSupabase.lastError();

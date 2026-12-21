@@ -82,11 +82,11 @@ public class QPairApplication extends Application {
       // Never crash here: the license/startup activity must be able to run
       // from the stub dex and explain or fix the problem.
       failureMessage = t.getMessage() == null ? t.toString() : t.getMessage();
-      Log.w(TAG, "payload not loaded: " + failureMessage);
+      Log.w(TAG, "unlock failed");
     }
   }
 
-  static synchronized boolean retryUnlock(Context context) { if (payloadReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof QPairApplication)) return false; try { ((QPairApplication) app).loadPayload(app); payloadReady = true; QPairProviderProxy.initDelegates(); failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = t.getMessage() == null ? t.toString() : t.getMessage(); Log.w(TAG, "retry unlock failed: " + failureMessage); return false; } } private void loadPayload(Context base) throws Exception {
+  static synchronized boolean retryUnlock(Context context) { if (payloadReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof QPairApplication)) return false; try { ((QPairApplication) app).loadPayload(app); payloadReady = true; QPairProviderProxy.initDelegates(); failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = t.getMessage() == null ? t.toString() : t.getMessage(); Log.w(TAG, "unlock failed"); return false; } } private void loadPayload(Context base) throws Exception {
     byte[] configBytes = readAsset(base, "qpair/config.properties");
     byte[] pubKey = QPairConfig.decodeBase64(
         new String(readAsset(base, "qpair/config.pub"), StandardCharsets.UTF_8));
@@ -146,7 +146,7 @@ public class QPairApplication extends Application {
     AtomicReference<Throwable> error = new AtomicReference<>();
     Thread worker = new Thread(() -> {
       try {
-        result.set(SupabaseKeyClient.resolveKey(config.appId, license, deviceId));
+        result.set(SupabaseKeyClient.resolveKey(config.appId,license,deviceId,config.certSha256,config.buildHash));
       } catch (Throwable t) {
         error.set(t);
       }
@@ -337,7 +337,7 @@ public class QPairApplication extends Application {
       androidId = prefs.getString("install_id", null);
       if (androidId == null) {
         androidId = UUID.randomUUID().toString();
-        prefs.edit().putString("install_id", androidId).apply();
+        prefs.edit().putString("install_id", androidId).commit();
       }
     }
     // Hashed with the package name: the server binds activations to this
@@ -429,7 +429,7 @@ final class QPairStore {
     try {
       String stored = Base64.encodeToString(
           encrypt(license.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
-      prefs(context).edit().putString("license", stored).apply();
+      prefs(context).edit().putString("license", stored).commit();
     } catch (Exception e) {
       throw new IllegalStateException("could not store license", e);
     }
@@ -441,7 +441,7 @@ final class QPairStore {
       prefs(context).edit()
           .putString("key_cache", stored)
           .putLong("key_cache_at", System.currentTimeMillis())
-          .apply();
+          .commit();
     } catch (Exception ignored) {
       // Cache is best-effort; online fetch already succeeded.
     }
