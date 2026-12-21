@@ -64,11 +64,11 @@ void secureZero(std::string& s) {
 
 extern "C" {
 __attribute__((used, visibility("default")))
-volatile unsigned char qpair_share_slot[48] = {
+volatile unsigned char qpair_share_slot[64] = {
     'Q','P','A','I','R','S','H','A','R','E','v','1',0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
 __attribute__((used, visibility("default")))
-volatile unsigned char qpair_pubhash_slot[48] = {
+volatile unsigned char qpair_pubhash_slot[64] = {
     'Q','P','A','I','R','P','U','B','H','A','S','H','v','1',0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
 }  // extern "C"
