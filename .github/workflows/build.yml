@@ -1,0 +1,29 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build packer + separate runtime lib, pack + run sample
+        run: bash build.sh
+      - name: Upload jars
+        uses: actions/upload-artifact@v4
+        with:
+          name: qpair-jars
+          path: dist/*.jar
+          if-no-files-found: error
