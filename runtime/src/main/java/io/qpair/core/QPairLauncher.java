@@ -31,7 +31,7 @@ public final class QPairLauncher {
       throw new IllegalStateException("integrity check failed: " + NativeSupabase.lastError());
     }
 
-    byte[] key = SupabaseKeyClient.resolveKey(config.appId,null,null,config.certSha256,config.buildHash);
+    byte[] key = SupabaseKeyClient.resolveKey(config.appId,config.certSha256,config.buildHash);
     try {
       Map<String, byte[]> entries = new HashMap<>();
       for (String entry : config.payloadEntries) {

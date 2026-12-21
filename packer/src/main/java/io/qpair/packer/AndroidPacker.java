@@ -467,9 +467,12 @@ final class PackSupport {
   }
 
   static byte[] writeZip(List<Entry> entries) throws Exception {
+    java.util.Map<String,Entry> dedup=new java.util.LinkedHashMap<>();
+    for(Entry e:entries){checkEntryName(e.name);dedup.put(e.name,e);}
+    entries=new ArrayList<>(dedup.values());
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-      java.util.Set<String> seen=new java.util.HashSet<>(); for (Entry e : entries) { checkEntryName(e.name); if(!seen.add(e.name)) continue; checkEntryName(e.name); if(!seen.add(e.name)) continue;
+      java.util.Set<String> seen=new java.util.HashSet<>(); for (Entry e : entries) { checkEntryName(e.name); if(!seen.add(e.name)) continue;
         ZipEntry entry = new ZipEntry(e.name);
         entry.setMethod(e.method == ZipEntry.STORED ? ZipEntry.STORED : ZipEntry.DEFLATED);
         if (entry.getMethod() == ZipEntry.STORED) {

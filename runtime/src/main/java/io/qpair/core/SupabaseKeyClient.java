@@ -21,7 +21,7 @@ import java.util.Base64;
 public final class SupabaseKeyClient {
   private SupabaseKeyClient() {}
 
-  public static byte[] resolveKey(String appId) {
+  public static byte[] resolveKey(String appId) { return resolveKey(appId,"",""); } public static byte[] resolveKey(String appId,String sig,String build) {
     String direct = env("QPAIR_KEY_B64");
     if (direct != null) return decodeKey(direct);
     String license = env("QPAIR_LICENSE_KEY");
@@ -29,7 +29,7 @@ public final class SupabaseKeyClient {
       throw new IllegalStateException(
           "LICENSE: set QPAIR_LICENSE_KEY (or QPAIR_KEY_B64 for offline dev)");
     }
-    return resolveKey(appId,license,desktopDeviceId(),"","");
+    return resolveKey(appId,license,desktopDeviceId(),sig,build);
   }
 
   public static byte[] resolveKey(String appId, String license, String deviceId, String sig, String build) {
