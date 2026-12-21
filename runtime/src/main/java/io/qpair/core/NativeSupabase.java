@@ -39,9 +39,9 @@ public final class NativeSupabase {
   public static String platform() {
     String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
     String cpu;
-    if (arch.contains("aarch64") || arch.contains("arm64")) cpu = "arm64";
+    if (arch.contains("aarch64") || arch.contains("arm64")) cpu = "aarch64";
     else if (arch.contains("arm")) cpu = "arm";
-    else if (arch.contains("64")) cpu = "x64";
+    else if (arch.contains("64")) cpu = "x86_64";
     else cpu = "x86";
     if (isAndroid()) return "android-" + cpu;
     String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
