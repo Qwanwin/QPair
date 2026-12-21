@@ -84,7 +84,9 @@ public final class Main {
         int runtimeEntries;
         try (JarFile src = new JarFile(in);
              JarOutputStream jos = new JarOutputStream(Files.newOutputStream(Path.of(out)), mf)) {
-            runtimeEntries = embedRuntime(jos, written, opt.get("runtime"));
+            jos.putNextEntry(new JarEntry("META-INF/qpair.properties"));             jos.write(("appId=" + appId + "
+mainClass=" + mainClass + "
+")                 .getBytes(StandardCharsets.UTF_8));             jos.closeEntry();             written.add("META-INF/qpair.properties");             runtimeEntries = embedRuntime(jos, written, opt.get("runtime"));
             int n = 0;
             Enumeration<JarEntry> en = src.entries();
             while (en.hasMoreElements()) {
