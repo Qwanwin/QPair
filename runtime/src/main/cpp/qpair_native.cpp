@@ -269,7 +269,7 @@ std::string decodeConfig(const unsigned char* enc, size_t len) {
 
 bool configured() { return QPAIR_URL_LEN > 0 && QPAIR_ANON_LEN > 0; }
 
-std::string jstring(JNIEnv* env, jstring s) {
+std::string fromJString(JNIEnv* env, jstring s) {
   if (!s) return "";
   const char* chars = env->GetStringUTFChars(s, nullptr);
   std::string out = chars ? chars : "";
@@ -298,7 +298,7 @@ HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& anon
   env->DeleteLocalRef(jJson);
   if (env->ExceptionCheck()) { env->ExceptionClear(); return result; }
   if (!jResp) return result;
-  std::string resp = jstring(env, jResp);
+  std::string resp = fromJString(env, jResp);
   env->DeleteLocalRef(jResp);
   size_t nl = resp.find('\n');
   if (nl == std::string::npos) return result;
@@ -525,7 +525,7 @@ Java_io_qpair_core_NativeSupabase_nativeIntegrityToken(JNIEnv* env, jclass,
     setError("INTEGRITY: rooted or emulator environment (strict mode)");
     return nullptr;
   }
-  std::string material = jstring(env, packageName) + "|" + jstring(env, certSha256) + "|";
+  std::string material = fromJString(env, packageName) + "|" + fromJString(env, certSha256) + "|";
   for (int i = 16; i < 48; i++) material += (char)qpair_share_slot[i];
   for (int i = 16; i < 48; i++) material += (char)qpair_pubhash_slot[i];
   unsigned char digest[32];
@@ -553,10 +553,10 @@ Java_io_qpair_core_NativeSupabase_nativeFetchKey(JNIEnv* env, jclass, jstring ap
     setError("CONFIG: no Supabase link baked into the native library");
     return nullptr;
   }
-  std::string app = jstring(env, appId);
-  std::string lic = jstring(env, license);
-  std::string device = jstring(env, deviceId);
-  std::string plat = jstring(env, platform);
+  std::string app = fromJString(env, appId);
+  std::string lic = fromJString(env, license);
+  std::string device = fromJString(env, deviceId);
+  std::string plat = fromJString(env, platform);
   std::string url = decodeConfig(QPAIR_URL_ENC, QPAIR_URL_LEN) +
                     decodeConfig(QPAIR_RPC_ENC, QPAIR_RPC_LEN);
   std::string anon = decodeConfig(QPAIR_ANON_ENC, QPAIR_ANON_LEN);
