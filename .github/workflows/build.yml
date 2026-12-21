@@ -39,7 +39,7 @@ jobs:
           ls "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platforms"
           ls "$ANDROID_HOME/ndk" || true
       - name: Build everything (JAR + Android APK/APKS, mock Supabase)
-        run: ./build.sh
+        run: bash ./build.sh
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -104,7 +104,7 @@ jobs:
             echo "secrets not set" > dist/README.txt
             exit 0
           fi
-          ./build.sh
+          bash ./build.sh
           java -jar dist/qpair.jar native-check
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
