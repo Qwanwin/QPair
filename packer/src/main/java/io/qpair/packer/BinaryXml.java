@@ -399,10 +399,10 @@ final class BinaryXml {
         Attr.string(ANDROID_NS, "name", LICENSE_ACTIVITY),
         Attr.bool(ANDROID_NS, "exported", false)));
     inserted.add(endElement("activity"));
-    if (startupInserted) {
+    if (startupInserted || launcherFilterNodes != null) {
       inserted.add(startElement("activity",
           Attr.string(ANDROID_NS, "name", STARTUP_ACTIVITY),
-          Attr.bool(ANDROID_NS, "exported", true)));
+          Attr.bool(ANDROID_NS, "exported", true))); if (launcherFilterNodes != null) inserted.addAll(launcherFilterNodes);
       inserted.add(endElement("activity"));
     }
     nodes.addAll(insertAt, inserted);
@@ -420,7 +420,7 @@ final class BinaryXml {
   }
 
   /** Returns true when a separate startup activity element must be inserted. */
-  private boolean rewriteLauncher(Result r) {
+  private List<Node> launcherFilterNodes; private boolean rewriteLauncher(Result r) {
     for (int i = 0; i < nodes.size(); i++) {
       Node n = nodes.get(i);
       if (n.type != TYPE_START_ELEMENT) continue;
@@ -430,7 +430,7 @@ final class BinaryXml {
       if (!isLauncher(i, n.name)) continue;
       if (isActivity) {
         r.originalLauncher = expandClass(r.packageName, n.androidAttr("name"));
-        setAndroidStringAttr(n, "name", STARTUP_ACTIVITY);
+        int depth = 0; for (int j = i; j < nodes.size(); j++) { Node c = nodes.get(j); if (c.type == TYPE_START_ELEMENT) { depth++; if (depth == 2 && "intent-filter".equals(c.name) && isLauncher(j, c.name)) { int end = findEndElement(j, "intent-filter"); launcherFilterNodes = new ArrayList<>(nodes.subList(j, end + 1)); nodes.subList(j, end + 1).clear(); break; } } else if (c.type == TYPE_END_ELEMENT) { depth--; if (depth == 0) break; } }
         return false;
       }
       // Alias: point it at the startup activity, forward to the real target.
