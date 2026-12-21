@@ -77,14 +77,17 @@ public final class Main {
           dst.putNextEntry(new JarEntry("qpair/data/" + id + ".enc"));
           dst.write(Crypto.encrypt(key, plain));
           dst.closeEntry();
-          index.add(name + "\\t" + id);
+          index.add(name + "\	" + id);
         }
         dst.putNextEntry(new JarEntry("qpair/index.enc"));
         dst.write(Crypto.encrypt(key,
-            String.join("\\n", index).getBytes(StandardCharsets.UTF_8)));
+            String.join("\
+", index).getBytes(StandardCharsets.UTF_8)));
         dst.closeEntry();
         dst.putNextEntry(new JarEntry("META-INF/qpair.properties"));
-        dst.write(("appId=" + appId + "\\nmainClass=" + mainClass + "\\n")
+        dst.write(("appId=" + appId + "\
+mainClass=" + mainClass + "\
+")
             .getBytes(StandardCharsets.UTF_8));
         dst.closeEntry();
       }
