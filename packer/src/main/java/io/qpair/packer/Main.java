@@ -38,7 +38,7 @@ public final class Main {
   private Main() {}
 
   public static void main(String[] args) throws Exception {
-    Map<String, String> opts = parseArgs(args);
+    if (args.length > 0 && args[0].equals("native-check")) {       System.out.println("platform=" + io.qpair.core.NativeSupabase.platform());       System.out.println("native=" + io.qpair.core.NativeSupabase.version());       System.out.println("supabaseConfigured=" + io.qpair.core.NativeSupabase.check());       return;     }     Map<String, String> opts = parseArgs(args);
     if (opts.containsKey("help") || !opts.containsKey("input")) {
       System.out.println(usage());
       if (!opts.containsKey("help")) System.exit(2);
@@ -95,14 +95,14 @@ public final class Main {
     System.out.println("  app_id       = " + appId);
     System.out.println("  license_key  = " + license + "   (give this to the user)");
     System.out.println("  key_b64      = " + serverShareB64 + "   (server share, keep private)");
-    System.out.println("The payload key is split with the native library; neither "
+    System.out.println("LICENSE_KEY=" + license);     System.out.println("KEY_B64=" + serverShareB64);     System.out.println("The payload key is split with the native library; neither "
         + "share alone can decrypt the app.");
   }
 
   private static String packJar(Path input, Path output, String appId, String mainClass,
                                 boolean strict, Path runtimeJar, Path nativeDir)
       throws Exception {
-    if (!Files.exists(runtimeJar)) {
+    if (!Files.exists(runtimeJar)) {       // All-in-one qpair.jar carries the runtime + natives itself.       try {         Path own = Path.of(Main.class.getProtectionDomain()             .getCodeSource().getLocation().toURI());         if (Files.isRegularFile(own)) runtimeJar = own;       } catch (Exception ignored) {         // Fall through to the clear error below.       }     }     if (!Files.exists(runtimeJar)) {
       throw new IllegalArgumentException("runtime jar not found: " + runtimeJar
           + " (run ./build.sh first)");
     }
@@ -143,7 +143,7 @@ public final class Main {
     for (PackSupport.Entry e : PackSupport.readZip(Files.readAllBytes(runtimeJar))) {
       if (e.name.startsWith("io/qpair/core/") && e.name.endsWith(".class")) out.add(e);
     }
-    // Native libraries per platform, patched with share + config-key hash.
+    // Native libraries per platform, patched with share + config-key hash.     if (!Files.isDirectory(nativeDir)) {       // Take natives/<platform>/ entries from the runtime/all-in-one jar.       for (PackSupport.Entry e : PackSupport.readZip(Files.readAllBytes(runtimeJar))) {         if (e.name.startsWith("natives/")) {           out.add(new PackSupport.Entry(e.name, ZipEntry.DEFLATED,               PackSupport.patchNative(e.data, nativeShare, pubHash)));         }       }     }
     if (Files.isDirectory(nativeDir)) {
       try (var stream = Files.walk(nativeDir)) {
         for (Path lib : stream.filter(Files::isRegularFile).sorted().toList()) {
@@ -183,7 +183,7 @@ public final class Main {
         positional.add(arg);
       }
     }
-    // Positional compatibility: <input> <output> [main-class] [app-id]
+    // Short aliases from v1: --in, --out, --main     if (opts.containsKey("in")) opts.putIfAbsent("input", opts.get("in"));     if (opts.containsKey("out")) opts.putIfAbsent("output", opts.get("out"));     if (opts.containsKey("main")) opts.putIfAbsent("main-class", opts.get("main"));     // Positional compatibility: <input> <output> [main-class] [app-id]
     if (!positional.isEmpty()) opts.putIfAbsent("input", positional.get(0));
     if (positional.size() > 1) opts.putIfAbsent("output", positional.get(1));
     if (positional.size() > 2) opts.putIfAbsent("main-class", positional.get(2));
