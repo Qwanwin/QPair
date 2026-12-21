@@ -69,7 +69,7 @@ public final class QPairLicenseActivity extends Activity {
     root.addView(activate);
     Button retry = new Button(this);
     retry.setText("Retry");
-    retry.setOnClickListener(v -> restartApp());
+    retry.setOnClickListener(v -> activateAndLaunch());
     root.addView(retry);
     setContentView(root);
   }
