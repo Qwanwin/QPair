@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Local mock of the Supabase qpair_get_key_v2 RPC, for VM/emulator tests.
+
+Implements the exact wire protocol of supabase/schema.sql (device-bound
+HMAC wrapping) with one in-memory license, so CI can test the full
+pack -> install -> activate -> run flow without a real Supabase project
+or any production secret.
+
+Environment:
+  QPAIR_MOCK_APP_ID     expected p_app_id
+  QPAIR_MOCK_LICENSE    expected license key
+  QPAIR_MOCK_KEY_B64    server key share printed by the packer
+  QPAIR_MOCK_PORT       listen port (default 8765)
+
+The Android emulator reaches this server on the host via 10.0.2.2;
+desktop tests use 127.0.0.1. Never use this in production.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+APP_ID = os.environ.get("QPAIR_MOCK_APP_ID", "")
+LICENSE = os.environ.get("QPAIR_MOCK_LICENSE", "")
+KEY_B64 = os.environ.get("QPAIR_MOCK_KEY_B64", "")
+PORT = int(os.environ.get("QPAIR_MOCK_PORT", "8765"))
+DEVICES: set[str] = set()
+
+
+def wrap(app_id: str, license_key: str, device_id: str, share: bytes) -> dict:
+    nonce = secrets.token_bytes(16)
+    derive = hmac.new(license_key.encode(), f"{app_id}|{device_id}".encode(),
+                      hashlib.sha256).digest()
+    stream = hmac.new(derive, nonce + b"\x00", hashlib.sha256).digest()
+    wrapped = bytes(a ^ b for a, b in zip(share, stream))
+    return {
+        "wrapped_key_b64": base64.b64encode(wrapped).decode(),
+        "nonce_b64": base64.b64encode(nonce).decode(),
+        "expires_at": None,
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):  # keep CI logs readable, no secrets
+        print("mock-supabase:", fmt % args, flush=True)
+
+    def _json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/health":
+            self._json(200, {"ok": True, "devices": len(DEVICES)})
+        else:
+            self._json(404, {"message": "not found"})
+
+    def do_POST(self):
+        if self.path != "/rest/v1/rpc/qpair_get_key_v2":
+            self._json(404, {"message": "unknown rpc"})
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            req = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            self._json(400, {"message": "bad json"})
+            return
+        if not self.headers.get("apikey"):
+            self._json(401, {"message": "missing apikey"})
+            return
+        app_id = req.get("p_app_id", "")
+        license_key = req.get("p_license_key", "")
+        device_id = req.get("p_device_id", "")
+        if app_id != APP_ID or not hmac.compare_digest(license_key, LICENSE):
+            self._json(401, {"message": "invalid license"})
+            return
+        share = base64.b64decode(KEY_B64)
+        if len(share) != 32:
+            self._json(500, {"message": "mock key misconfigured"})
+            return
+        if device_id:
+            DEVICES.add(hashlib.sha256(device_id.encode()).hexdigest())
+        print(f"mock-supabase: activated app={app_id} "
+              f"platform={req.get('p_platform', '')} devices={len(DEVICES)}",
+              flush=True)
+        self._json(200, wrap(app_id, license_key, device_id, share))
+
+
+if __name__ == "__main__":
+    if not APP_ID or not LICENSE or not KEY_B64:
+        raise SystemExit("set QPAIR_MOCK_APP_ID, QPAIR_MOCK_LICENSE, QPAIR_MOCK_KEY_B64")
+    print(f"mock-supabase listening on 0.0.0.0:{PORT} app={APP_ID}", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
