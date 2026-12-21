@@ -43,7 +43,7 @@ adb logcat -c
 
 echo "== first launch must show the license gate, not the app =="
 adb shell am start -n "$PKG/io.qpair.android.QPairStartupActivity"
-sleep 4
+sleep 12
 if dump_ui | grep -q 'QPAIR_SAMPLE_OK'; then
   echo "FAIL: original app ran before activation" >&2; exit 1
 fi
