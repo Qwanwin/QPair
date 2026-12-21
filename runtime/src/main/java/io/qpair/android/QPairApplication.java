@@ -86,7 +86,7 @@ public class QPairApplication extends Application {
     }
   }
 
-  private void loadPayload(Context base) throws Exception {
+  static synchronized boolean retryUnlock(Context context) { if (payloadReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof QPairApplication)) return false; try { ((QPairApplication) app).loadPayload(app); payloadReady = true; failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = friendlyMessage(t); Log.w(TAG, "retry unlock failed: " + failureMessage); return false; } } private void loadPayload(Context base) throws Exception {
     byte[] configBytes = readAsset(base, "qpair/config.properties");
     byte[] pubKey = QPairConfig.decodeBase64(
         new String(readAsset(base, "qpair/config.pub"), StandardCharsets.UTF_8));
