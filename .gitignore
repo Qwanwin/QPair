@@ -1,6 +1,14 @@
 build/
 dist/
 *.class
+*.dex
+*.apk
+*.apks
+*.aab
+*.keystore
+*.jks
+keystore.properties
+local.properties
 .DS_Store
 # Generated native config: contains the XOR-encoded Supabase link.
 # Baked from build secrets - NEVER commit.
@@ -9,3 +17,5 @@ qpair_config.h
 *.dylib
 *.dll
 .env
+__pycache__/
+*.pyc

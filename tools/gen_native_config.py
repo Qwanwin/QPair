@@ -1,31 +1,49 @@
 #!/usr/bin/env python3
-"""Bake the Supabase link into the native lib, hidden.
+"""Bake the Supabase link into the native library.
 
-Reads QPAIR_SUPABASE_URL + QPAIR_SUPABASE_ANON_KEY (or _ANON) from the
-build environment (GitHub Actions secrets in CI, shell env locally) and
-writes build/generated/qpair_config.h with the values XOR-encoded as byte
-arrays. The generated header is gitignored and must never be committed;
-the plaintext URL/key must never appear in the repo, the jar or logs.
+Reads QPAIR_SUPABASE_URL + QPAIR_SUPABASE_ANON_KEY from the build
+environment (GitHub Actions secrets in CI) and writes
+build/generated/qpair_config.h with LCG-keystream-encoded byte arrays.
+The generated header is gitignored and the plaintext URL/key must never
+appear in the repo, in logs, or in any Java/Android artifact.
+
+With neither variable set, an empty (unconfigured) header is written so
+plain builds still compile; the runtime then fails closed with a CONFIG
+error instead of silently skipping the license check.
+
+Plain http is refused except for a local mock server (localhost /
+10.0.2.2, the Android emulator host alias) when
+QPAIR_ALLOW_INSECURE_LOCAL=1 - that exists only for VM/emulator tests.
 
 Usage: gen_native_config.py <output-header>
 """
 import os
 import secrets
 import sys
+from urllib.parse import urlparse
 
-RPC_PATH = "/rest/v1/rpc/qpair_get_key"
+RPC_PATH = "/rest/v1/rpc/qpair_get_key_v2"
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "10.0.2.2", "::1"}
 
 
 def encode(data: bytes, seed: int) -> list[int]:
-    # Must match decode() in runtime/src/main/cpp/qpair_native.cpp
-    return [b ^ ((seed ^ (i * 167 + 41)) & 0xFF) for i, b in enumerate(data)]
+    # Must match decodeConfig() in runtime/src/main/cpp/qpair_native.cpp:
+    # state = state * 1664525 + 1013904223 (uint32); byte ^= state >> 24.
+    out = []
+    state = seed & 0xFFFFFFFF
+    for b in data:
+        state = (state * 1664525 + 1013904223) & 0xFFFFFFFF
+        out.append(b ^ ((state >> 24) & 0xFF))
+    return out
 
 
 def array(name: str, data: bytes, seed: int) -> str:
-    enc = encode(data, seed)
-    body = ",".join(str(x) for x in enc) if enc else "0"
-    return (f"static const unsigned char {name}[] = {{{body}}};\n"
-            f"static const unsigned int {name}_LEN = {len(data)};\n")
+    values = encode(data, seed) or [0]
+    body = ",".join(str(v) for v in values)
+    return (
+        f"static const unsigned char {name}[] = {{{body}}};\n"
+        f"static const unsigned int {name}_LEN = {len(data)};\n"
+    )
 
 
 def main() -> int:
@@ -33,30 +51,49 @@ def main() -> int:
         print("usage: gen_native_config.py <output-header>", file=sys.stderr)
         return 2
     url = os.environ.get("QPAIR_SUPABASE_URL", "").strip().rstrip("/")
-    anon = (os.environ.get("QPAIR_SUPABASE_ANON_KEY", "")
-            or os.environ.get("QPAIR_SUPABASE_ANON", "")).strip()
-    if url and not url.startswith("https://"):
-        print("QPAIR_SUPABASE_URL must start with https://", file=sys.stderr)
-        return 1
+    anon = os.environ.get("QPAIR_SUPABASE_ANON_KEY", "").strip()
     if bool(url) != bool(anon):
-        print("set both QPAIR_SUPABASE_URL and QPAIR_SUPABASE_ANON_KEY", file=sys.stderr)
+        print("QPAIR_SUPABASE_URL and QPAIR_SUPABASE_ANON_KEY must be set together",
+              file=sys.stderr)
         return 1
-    seed = secrets.randbelow(256)
-    out = sys.argv[1]
-    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-    with open(out, "w", encoding="utf-8") as f:
-        f.write("// GENERATED at build time from secrets - DO NOT COMMIT\n")
-        f.write("#pragma once\n")
-        f.write(f"static const unsigned int QPAIR_SEED = {seed};\n")
-        f.write(array("QPAIR_URL_ENC", url.encode(), seed))
-        f.write(array("QPAIR_ANON_ENC", anon.encode(), seed))
-        f.write(array("QPAIR_RPC_ENC", RPC_PATH.encode(), seed))
-    # Never print the values themselves.
-    print(f"native config: supabaseConfigured={bool(url and anon)}")
-    if not url:
-        print("WARNING: QPAIR_SUPABASE_URL/QPAIR_SUPABASE_ANON_KEY not set; "
-              "native lib built without a Supabase link. Set the GitHub "
-              "secrets and re-run CI to bake the real link.")
+    if url:
+        parsed = urlparse(url)
+        local_mock = (
+            parsed.scheme == "http"
+            and parsed.hostname in LOCAL_HOSTS
+            and os.environ.get("QPAIR_ALLOW_INSECURE_LOCAL") == "1"
+        )
+        if parsed.scheme != "https" and not local_mock:
+            print("QPAIR_SUPABASE_URL must be https:// (refusing plaintext link)",
+                  file=sys.stderr)
+            return 1
+        if not parsed.hostname or parsed.path not in ("", "/"):
+            print("QPAIR_SUPABASE_URL must be the project origin, no path",
+                  file=sys.stderr)
+            return 1
+        if len(anon) < 20 or any(c.isspace() for c in anon):
+            print("QPAIR_SUPABASE_ANON_KEY looks malformed", file=sys.stderr)
+            return 1
+    seed_env = os.environ.get("QPAIR_XOR_SEED", "").strip()
+    seed = int(seed_env, 0) & 0xFFFFFFFF if seed_env else secrets.randbits(32)
+    header = (
+        "// Generated by tools/gen_native_config.py - DO NOT COMMIT.\n"
+        "#pragma once\n"
+        f"static const unsigned int QPAIR_XOR_SEED = {seed}u;\n"
+        + array("QPAIR_URL_ENC", url.encode(), seed)
+        + array("QPAIR_ANON_ENC", anon.encode(), seed)
+        + array("QPAIR_RPC_ENC", RPC_PATH.encode() if url else b"", seed)
+    )
+    # Native code refers to QPAIR_URL_LEN etc.; the array() helper emits
+    # <NAME>_LEN, so alias the shorter names it uses.
+    header = header.replace("QPAIR_URL_ENC_LEN", "QPAIR_URL_LEN")
+    header = header.replace("QPAIR_ANON_ENC_LEN", "QPAIR_ANON_LEN")
+    header = header.replace("QPAIR_RPC_ENC_LEN", "QPAIR_RPC_LEN")
+    out_path = sys.argv[1]
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(header)
+    print(f"native config: {'configured' if url else 'UNCONFIGURED (empty link)'}")
     return 0
 
 

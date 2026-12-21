@@ -1,119 +1,68 @@
 package io.qpair.core;
 
-import java.io.File;
-import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.DirectoryStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Properties;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
 
 /**
- * Entry point named by the packed jar manifest Main-Class.
- * The packed jar is one all-in-one jar: this runtime, the native C++
- * Supabase lib and the encrypted app entries are all inside it.
- * No separate qpair-runtime.jar, no Class-Path.
+ * Desktop entry point named by the packed JAR manifest. Verifies the signed
+ * config, runs the native integrity VM, resolves the payload key through
+ * Supabase (native layer), then defines the app classes from memory and
+ * invokes the original {@code main}. Android uses
+ * {@code io.qpair.android.QPairApplication} instead.
  */
 public final class QPairLauncher {
-    private QPairLauncher() {}
+  private QPairLauncher() {}
 
-    public static void main(String[] args) throws Exception {
-        Path packed = locatePackedJar();
-        Properties cfg = new Properties();
-        Map<String, byte[]> encrypted = new HashMap<>();
-        byte[] indexEnc = null;
-        try (JarFile jar = new JarFile(packed.toFile())) {
-            JarEntry props = jar.getJarEntry("META-INF/qpair.properties");
-            if (props == null) throw new IOException("missing META-INF/qpair.properties in " + packed);
-            try (InputStream in = jar.getInputStream(props)) { cfg.load(in); }
-            Enumeration<JarEntry> en = jar.entries();
-            while (en.hasMoreElements()) {
-                JarEntry e = en.nextElement();
-                String name = e.getName();
-                if (name.equals("qpair/index.enc")) {
-                    try (InputStream in = jar.getInputStream(e)) { indexEnc = in.readAllBytes(); }
-                } else if (name.startsWith("qpair/data/") && name.endsWith(".enc")) {
-                    try (InputStream in = jar.getInputStream(e)) { encrypted.put(name, in.readAllBytes()); }
-                }
-            }
-        }
-        if (indexEnc == null) throw new IOException("missing qpair/index.enc in " + packed);
-        String appId = cfg.getProperty("appId", "default");
-        String mainClass = cfg.getProperty("mainClass");
-        if (mainClass == null || mainClass.isBlank()) {
-            throw new IOException("missing mainClass in META-INF/qpair.properties");
-        }
-        byte[] key = SupabaseKeyClient.resolveKey(appId);
-        String indexText = new String(Crypto.decrypt(key, indexEnc), StandardCharsets.UTF_8);
-        Map<String, byte[]> entries = new HashMap<>();
-        for (String line : indexText.split("\\n")) {
-            if (line.isBlank()) continue;
-            String[] parts = line.split("\\t", 2);
-            if (parts.length != 2) throw new IOException("bad qpair index line");
-            // Index stores the data number; tolerate a full entry name too.
-            String encName = parts[1].startsWith("qpair/")
-                ? parts[1] : "qpair/data/" + parts[1] + ".enc";
-            byte[] enc = encrypted.get(encName);
-            if (enc == null) throw new IOException("missing encrypted entry " + encName);
-            entries.put(parts[0], enc);
-        }
-        ClassLoader parent = QPairLauncher.class.getClassLoader();
-        QPairClassLoader loader = new QPairClassLoader(entries, key, parent);
-        Thread.currentThread().setContextClassLoader(loader);
-        Class<?> main = Class.forName(mainClass, true, loader);
-        Method m = main.getMethod("main", String[].class);
-        try {
-            m.invoke(null, (Object) args);
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof Error err) throw err;
-            if (cause instanceof Exception ex) throw ex;
-            throw e;
-        }
+  public static void main(String[] args) throws Exception {
+    byte[] configBytes = readResource("/qpair/config.properties");
+    byte[] pubKey = QPairConfig.decodeBase64(
+        new String(readResource("/qpair/config.pub"), StandardCharsets.UTF_8));
+    byte[] signature = QPairConfig.decodeBase64(
+        new String(readResource("/qpair/config.sig"), StandardCharsets.UTF_8));
+    QPairConfig config = QPairConfig.verified(configBytes, pubKey, signature);
+
+    String token = NativeSupabase.integrityToken(
+        config.packageName, config.certSha256, config.strict);
+    if (token == null) {
+      throw new IllegalStateException("integrity check failed: " + NativeSupabase.lastError());
     }
 
-    /**
-     * Packed jar = this jar itself (all-in-one). Fallbacks keep the old
-     * layouts working: QPAIR_PACKED_JAR, a packed jar on the classpath,
-     * or a packed jar beside the runtime jar.
-     */
-    static Path locatePackedJar() throws Exception {
-        String explicit = System.getenv("QPAIR_PACKED_JAR");
-        if (explicit != null && !explicit.isBlank()) return Path.of(explicit.trim());
-        Path self = Path.of(QPairLauncher.class.getProtectionDomain()
-            .getCodeSource().getLocation().toURI());
-        if (Files.isRegularFile(self) && isPacked(self)) return self;
-        String cp = System.getProperty("java.class.path", "");
-        for (String part : cp.split(File.pathSeparator)) {
-            if (part.isBlank()) continue;
-            Path p = Path.of(part);
-            if (Files.isRegularFile(p) && isPacked(p)) return p;
-        }
-        Path dir = Files.isDirectory(self) ? self : self.getParent();
-        if (dir != null && Files.isDirectory(dir)) {
-            try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.jar")) {
-                for (Path p : stream) {
-                    if (!p.equals(self) && isPacked(p)) return p;
-                }
-            }
-        }
-        throw new IOException("cannot locate packed jar (set QPAIR_PACKED_JAR)");
+    byte[] key = SupabaseKeyClient.resolveKey(config.appId);
+    try {
+      Map<String, byte[]> entries = new HashMap<>();
+      for (String entry : config.payloadEntries) {
+        // payloadEntries are "qpair/payload/<original path>" in the JAR;
+        // the classloader keys entries by the original path, which is also
+        // the AAD the packer encrypted with.
+        String originalPath = entry.substring("qpair/payload/".length());
+        entries.put(originalPath, readResource("/" + entry));
+      }
+      ClassLoader parent = QPairLauncher.class.getClassLoader();
+      QPairClassLoader loader = new QPairClassLoader(entries, key, parent);
+      Thread.currentThread().setContextClassLoader(loader);
+      Class<?> mainClass = Class.forName(config.originalApplication, true, loader);
+      Method main = mainClass.getMethod("main", String[].class);
+      try {
+        main.invoke(null, (Object) args);
+      } catch (InvocationTargetException e) {
+        Throwable cause = e.getCause();
+        if (cause instanceof Exception) throw (Exception) cause;
+        if (cause instanceof Error) throw (Error) cause;
+        throw e;
+      }
+    } finally {
+      Crypto.wipe(key);
     }
+  }
 
-    private static boolean isPacked(Path jar) {
-        try (JarFile jf = new JarFile(jar.toFile())) {
-            return jf.getJarEntry("qpair/index.enc") != null
-                && jf.getJarEntry("META-INF/qpair.properties") != null;
-        } catch (IOException e) {
-            return false;
-        }
+  private static byte[] readResource(String path) throws Exception {
+    try (InputStream in = QPairLauncher.class.getResourceAsStream(path)) {
+      if (in == null) throw new IllegalStateException("missing packed resource " + path);
+      return in.readAllBytes();
     }
+  }
 }

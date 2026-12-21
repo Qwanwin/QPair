@@ -1,206 +1,264 @@
 package io.qpair.packer;
 
 import io.qpair.core.Crypto;
-import io.qpair.core.NativeSupabase;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Enumeration;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
-import java.util.Set;
-import java.util.jar.Attributes;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
-import java.util.jar.JarOutputStream;
-import java.util.jar.Manifest;
-import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
 
 /**
- * QPair all-in-one jar packer.
+ * QPair packer CLI for JAR, Android APK and APKS inputs.
  *
- * Usage: java -jar qpair.jar --in app.jar --out app-packed.jar
- *        --main com.example.Main [--app-id my-app] [--key-b64 BASE64]
- *        java -jar qpair.jar native-check
+ * <pre>
+ * Android:
+ *   java -jar qpair.jar --input app.apk --output app-qpair.apk \
+ *       --keystore release.jks --key-alias release
+ *   java -jar qpair.jar --input app.apks --output app-qpair.apks --debug-sign
+ * JAR:
+ *   java -jar qpair.jar --in app.jar --out app-qpair.jar \
+ *       --main com.example.Main --app-id com.example.app
+ *   java -jar qpair.jar native-check
+ * </pre>
  *
- * The packed jar is ONE self-contained jar: the QPair runtime classes and
- * the native C++ Supabase lib (natives/<os>-<arch>/) are copied from this
- * qpair.jar into the packed jar. No qpair-runtime.jar beside it, no
- * Class-Path in the manifest. --runtime <jar> overrides the runtime source
- * (legacy/dev only).
- *
- * Every app entry is AES-256-GCM encrypted to qpair/data/N.enc and the entry
- * names live only in the encrypted qpair/index.enc. Without --key-b64 a
- * fresh key is generated and printed once as KEY_B64=...; store it in
- * Supabase (supabase/schema.sql). It is never written into the packed jar.
+ * The packer prints the server key share to register in Supabase
+ * ({@code qpair_licenses.key_b64}) together with a license key to give the
+ * user. The payload key itself is split and never printed.
  */
 public final class Main {
-    private Main() {}
+  private Main() {}
 
-    public static void main(String[] args) throws Exception {
-        if (args.length > 0 && args[0].equals("native-check")) {
-            System.out.println(NativeSupabase.check());
-            return;
+  public static void main(String[] args) throws Exception {
+    if (args.length > 0 && args[0].equals("native-check")) {
+      System.out.println("platform=" + io.qpair.core.NativeSupabase.platform());
+      System.out.println("native=" + io.qpair.core.NativeSupabase.version());
+      System.out.println("supabaseConfigured=" + io.qpair.core.NativeSupabase.check());
+      return;
+    }
+    Map<String, String> opts = parseArgs(args);
+    if (opts.containsKey("help") || !opts.containsKey("input")) {
+      System.out.println(usage());
+      if (!opts.containsKey("help")) System.exit(2);
+      return;
+    }
+    Path input = Path.of(opts.get("input"));
+    String name = input.getFileName().toString().toLowerCase(Locale.ROOT);
+    Path output = Path.of(opts.getOrDefault("output", defaultOutput(input)));
+    String appId = opts.getOrDefault("app-id", "");
+    boolean strict = opts.containsKey("strict");
+
+    String serverShareB64;
+    if (name.endsWith(".apk") || name.endsWith(".apks")) {
+      AndroidPacker.Options o = new AndroidPacker.Options();
+      o.input = input;
+      o.output = output;
+      o.appId = appId;
+      o.stubDex = Path.of(opts.getOrDefault("stub-dex",
+          envOr("QPAIR_STUB_DEX", "dist/android/classes.dex")));
+      o.nativeDir = Path.of(opts.getOrDefault("native-dir",
+          envOr("QPAIR_ANDROID_NATIVE_DIR", "dist/android/lib")));
+      o.keystore = opts.containsKey("keystore") ? Path.of(opts.get("keystore")) : null;
+      o.keyAlias = opts.get("key-alias");
+      o.debugSign = opts.containsKey("debug-sign");
+      o.strict = strict;
+      o.requiredInstaller = opts.getOrDefault("require-installer", "");
+      AndroidPacker.Result result = AndroidPacker.pack(o);
+      serverShareB64 = result.serverShareB64;
+      for (String warning : result.warnings) System.out.println("WARNING: " + warning);
+      System.out.println("packed " + input + " -> " + output
+          + " (package " + result.packageName + ", "
+          + (result.signed ? "signed" : "UNSIGNED") + ")");
+      if (appId.isEmpty()) appId = result.packageName;
+    } else if (name.endsWith(".jar")) {
+      String mainClass = opts.get("main-class");
+      if (mainClass == null || appId.isEmpty()) {
+        throw new IllegalArgumentException("JAR packing needs --app-id and --main-class");
+      }
+      serverShareB64 = packJar(input, output, appId, mainClass, strict,
+          Path.of(opts.getOrDefault("runtime-jar",
+              envOr("QPAIR_RUNTIME_JAR", "dist/qpair-runtime.jar"))),
+          Path.of(opts.getOrDefault("native-dir",
+              envOr("QPAIR_NATIVE_DIR", "dist/native"))));
+      System.out.println("packed " + input + " -> " + output);
+    } else {
+      throw new IllegalArgumentException(
+          "unsupported input (expected .apk, .apks or .jar): " + input);
+    }
+
+    String license = "QPAIR-" + Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(Crypto.randomBytes(18));
+    System.out.println();
+    System.out.println("Register in Supabase (supabase/schema.sql):");
+    System.out.println("  app_id       = " + appId);
+    System.out.println("  license_key  = " + license + "   (give this to the user)");
+    System.out.println("  key_b64      = " + serverShareB64
+        + "   (server share, keep private)");
+    System.out.println("LICENSE_KEY=" + license);
+    System.out.println("KEY_B64=" + serverShareB64);
+    System.out.println("The payload key is split with the native library; "
+        + "neither share alone can decrypt the app.");
+  }
+
+  private static String packJar(Path input, Path output, String appId, String mainClass,
+                                boolean strict, Path runtimeJar, Path nativeDir)
+      throws Exception {
+    if (!Files.exists(runtimeJar)) {
+      try {
+        Path own = Path.of(Main.class.getProtectionDomain()
+            .getCodeSource().getLocation().toURI());
+        if (Files.isRegularFile(own)) runtimeJar = own;
+      } catch (Exception ignored) {
+        // Fall through to the clear error below.
+      }
+    }
+    if (!Files.exists(runtimeJar)) {
+      throw new IllegalArgumentException("runtime jar not found: " + runtimeJar
+          + " (run bash ./build.sh first)");
+    }
+    byte[] payloadKey = Crypto.newKey();
+    byte[] nativeShare = Crypto.newKey();
+    byte[] serverShare = new byte[32];
+    for (int i = 0; i < 32; i++) {
+      serverShare[i] = (byte) (payloadKey[i] ^ nativeShare[i]);
+    }
+
+    KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+    generator.initialize(new ECGenParameterSpec("secp256r1"));
+    KeyPair configKeys = generator.generateKeyPair();
+    byte[] pubHash = MessageDigest.getInstance("SHA-256")
+        .digest(configKeys.getPublic().getEncoded());
+
+    List<PackSupport.Entry> out = new ArrayList<>();
+    List<String> payloadEntries = new ArrayList<>();
+    for (PackSupport.Entry e : PackSupport.readZip(Files.readAllBytes(input))) {
+      if (e.name.equals("META-INF/MANIFEST.MF")
+          || PackSupport.isSignatureEntry(e.name)) {
+        continue;
+      }
+      String payloadName = "qpair/payload/" + e.name;
+      payloadEntries.add(payloadName);
+      out.add(new PackSupport.Entry(payloadName, ZipEntry.DEFLATED,
+          Crypto.encrypt(payloadKey, e.data, e.name)));
+    }
+    if (payloadEntries.isEmpty()) throw new IllegalArgumentException("empty JAR");
+
+    PackSupport.ConfigBundle config = PackSupport.createConfig(
+        appId, "", mainClass, "", "", "", strict,
+        payloadEntries, List.of(), configKeys);
+    out.add(new PackSupport.Entry("qpair/config.properties",
+        ZipEntry.DEFLATED, config.config));
+    out.add(new PackSupport.Entry("qpair/config.pub", ZipEntry.DEFLATED,
+        config.pub.getBytes(StandardCharsets.UTF_8)));
+    out.add(new PackSupport.Entry("qpair/config.sig", ZipEntry.DEFLATED,
+        config.sig.getBytes(StandardCharsets.UTF_8)));
+
+    List<PackSupport.Entry> runtimeEntries =
+        PackSupport.readZip(Files.readAllBytes(runtimeJar));
+    for (PackSupport.Entry e : runtimeEntries) {
+      if (e.name.startsWith("io/qpair/core/") && e.name.endsWith(".class")) {
+        out.add(e);
+      }
+    }
+    if (Files.isDirectory(nativeDir)) {
+      try (var stream = Files.walk(nativeDir)) {
+        for (Path lib : stream.filter(Files::isRegularFile).sorted().toList()) {
+          String rel = nativeDir.relativize(lib).toString().replace('\\', '/');
+          out.add(new PackSupport.Entry("natives/" + rel, ZipEntry.DEFLATED,
+              PackSupport.patchNative(Files.readAllBytes(lib), nativeShare, pubHash)));
         }
-        Map<String, String> opt = parse(args);
-        String in = opt.get("in");
-        String out = opt.get("out");
-        String mainClass = opt.get("main");
-        if (in == null || out == null || mainClass == null) {
-            System.err.println("usage: java -jar qpair.jar --in app.jar --out app-packed.jar"
-                + " --main com.example.Main [--app-id my-app] [--key-b64 BASE64]");
-            System.err.println("       java -jar qpair.jar native-check");
-            System.exit(2);
+      }
+    } else {
+      for (PackSupport.Entry e : runtimeEntries) {
+        if (e.name.startsWith("natives/")) {
+          out.add(new PackSupport.Entry(e.name, ZipEntry.DEFLATED,
+              PackSupport.patchNative(e.data, nativeShare, pubHash)));
         }
-        String appId = opt.getOrDefault("app-id", "default");
-        byte[] key;
-        boolean generated = false;
-        if (opt.containsKey("key-b64")) {
-            key = Base64.getDecoder().decode(opt.get("key-b64"));
+      }
+    }
+    String manifest = "Manifest-Version: 1.0\r\n"
+        + "Main-Class: io.qpair.core.QPairLauncher\r\n"
+        + "QPair-App-Id: " + appId + "\r\n\r\n";
+    out.add(0, new PackSupport.Entry("META-INF/MANIFEST.MF", ZipEntry.DEFLATED,
+        manifest.getBytes(StandardCharsets.UTF_8)));
+    Files.createDirectories(output.toAbsolutePath().getParent());
+    Files.write(output, PackSupport.writeZip(out));
+    String serverShareB64 = Base64.getEncoder().encodeToString(serverShare);
+    Crypto.wipe(payloadKey, nativeShare, serverShare);
+    return serverShareB64;
+  }
+
+  private static Map<String, String> parseArgs(String[] args) {
+    Map<String, String> opts = new LinkedHashMap<>();
+    List<String> positional = new ArrayList<>();
+    for (int i = 0; i < args.length; i++) {
+      String arg = args[i];
+      if (arg.startsWith("--")) {
+        String key = arg.substring(2);
+        if (key.equals("in")) key = "input";
+        if (key.equals("out")) key = "output";
+        if (key.equals("main")) key = "main-class";
+        if (key.equals("debug-sign") || key.equals("strict") || key.equals("help")) {
+          opts.put(key, "1");
+        } else if (i + 1 < args.length) {
+          opts.put(key, args[++i]);
         } else {
-            key = Crypto.newKey();
-            generated = true;
+          throw new IllegalArgumentException("missing value for --" + key);
         }
-        if (key.length != 32) throw new IllegalArgumentException("key must be 32 bytes (AES-256)");
-
-        Manifest mf = new Manifest();
-        Attributes a = mf.getMainAttributes();
-        a.put(Attributes.Name.MANIFEST_VERSION, "1.0");
-        a.put(Attributes.Name.MAIN_CLASS, "io.qpair.core.QPairLauncher");
-        a.putValue("QPair-App-Id", appId);
-        a.putValue("QPair-Main-Class", mainClass);
-        a.putValue("QPair-All-In-One", "true");
-        // Deliberately NO Class-Path: runtime + native lib are inside this jar.
-
-        Properties cfg = new Properties();
-        cfg.setProperty("appId", appId);
-        cfg.setProperty("mainClass", mainClass);
-        ByteArrayOutputStream cfgBytes = new ByteArrayOutputStream();
-        cfg.store(cfgBytes, "QPair");
-
-        List<String> index = new ArrayList<>();
-        Set<String> written = new HashSet<>();
-        int runtimeEntries;
-        try (JarFile src = new JarFile(in);
-             JarOutputStream jos = new JarOutputStream(Files.newOutputStream(Path.of(out)), mf)) {
-            jos.putNextEntry(new JarEntry("META-INF/qpair.properties"));
-            jos.write(cfgBytes.toByteArray());
-            jos.closeEntry();
-            written.add("META-INF/qpair.properties");
-            runtimeEntries = embedRuntime(jos, written, opt.get("runtime"));
-            int n = 0;
-            Enumeration<JarEntry> en = src.entries();
-            while (en.hasMoreElements()) {
-                JarEntry e = en.nextElement();
-                String name = e.getName();
-                String upper = name.toUpperCase(Locale.ROOT);
-                if (e.isDirectory()) continue;
-                if (upper.equals("META-INF/MANIFEST.MF")) continue;
-                if (upper.startsWith("META-INF/")
-                        && (upper.endsWith(".SF") || upper.endsWith(".RSA")
-                            || upper.endsWith(".DSA") || upper.endsWith(".EC"))) continue;
-                if (written.contains(name) || name.startsWith("qpair/")
-                        || name.startsWith("io/qpair/core/") || name.startsWith("natives/")) {
-                    throw new IllegalArgumentException(
-                        "app entry collides with QPair runtime: " + name);
-                }
-                byte[] plain;
-                try (InputStream is = src.getInputStream(e)) { plain = is.readAllBytes(); }
-                String encName = "qpair/data/" + n + ".enc";
-                jos.putNextEntry(new JarEntry(encName));
-                jos.write(Crypto.encrypt(key, plain));
-                jos.closeEntry();
-                written.add(encName);
-                index.add(name + "\t" + n);
-                n++;
-            }
-            jos.putNextEntry(new JarEntry("qpair/index.enc"));
-            jos.write(Crypto.encrypt(key,
-                String.join("\n", index).getBytes(StandardCharsets.UTF_8)));
-            jos.closeEntry();
-        }
-        System.out.println("packed " + in + " -> " + out + " (" + index.size()
-            + " entries encrypted, " + runtimeEntries
-            + " runtime+native entries embedded, all-in-one)");
-        if (generated) System.out.println("KEY_B64=" + Base64.getEncoder().encodeToString(key));
+      } else {
+        positional.add(arg);
+      }
     }
+    if (!positional.isEmpty()) opts.putIfAbsent("input", positional.get(0));
+    if (positional.size() > 1) opts.putIfAbsent("output", positional.get(1));
+    if (positional.size() > 2) opts.putIfAbsent("main-class", positional.get(2));
+    if (positional.size() > 3) opts.putIfAbsent("app-id", positional.get(3));
+    return opts;
+  }
 
-    /**
-     * Copies runtime classes + native lib into the packed jar, from
-     * --runtime <jar> if given, else from this qpair.jar itself
-     * (or from the classes directory when run unpackaged in dev).
-     */
-    private static int embedRuntime(JarOutputStream jos, Set<String> written,
-                                    String runtimeJar) throws Exception {
-        Path source = runtimeJar != null ? Path.of(runtimeJar) : selfLocation();
-        int count = 0;
-        boolean sawLauncher = false;
-        boolean sawNative = false;
-        if (Files.isDirectory(source)) {
-            try (Stream<Path> walk = Files.walk(source)) {
-                for (Path p : walk.filter(Files::isRegularFile).toList()) {
-                    String name = source.relativize(p).toString().replace('\\', '/');
-                    if (!isRuntimeEntry(name)) continue;
-                    count += writeEntry(jos, written, name, Files.readAllBytes(p));
-                    sawLauncher |= name.equals("io/qpair/core/QPairLauncher.class");
-                    sawNative |= name.startsWith("natives/");
-                }
-            }
-        } else {
-            try (JarFile jar = new JarFile(source.toFile())) {
-                Enumeration<JarEntry> en = jar.entries();
-                while (en.hasMoreElements()) {
-                    JarEntry e = en.nextElement();
-                    String name = e.getName();
-                    if (e.isDirectory() || !isRuntimeEntry(name)) continue;
-                    byte[] bytes;
-                    try (InputStream is = jar.getInputStream(e)) { bytes = is.readAllBytes(); }
-                    count += writeEntry(jos, written, name, bytes);
-                    sawLauncher |= name.equals("io/qpair/core/QPairLauncher.class");
-                    sawNative |= name.startsWith("natives/");
-                }
-            }
-        }
-        if (!sawLauncher || !sawNative) {
-            throw new IllegalStateException("runtime source " + source
-                + " is missing " + (!sawLauncher ? "QPairLauncher" : "natives/<os>-<arch>/ lib")
-                + "; build the all-in-one jar first (./build.sh)");
-        }
-        return count;
-    }
+  private static String defaultOutput(Path input) {
+    String name = input.getFileName().toString();
+    int dot = name.lastIndexOf('.');
+    String packed = dot > 0 ? name.substring(0, dot) + "-qpair" + name.substring(dot)
+        : name + "-qpair";
+    Path parent = input.getParent();
+    return parent == null ? packed : parent.resolve(packed).toString();
+  }
 
-    private static boolean isRuntimeEntry(String name) {
-        return name.startsWith("io/qpair/core/") || name.startsWith("natives/");
-    }
+  private static String envOr(String name, String fallback) {
+    String v = System.getenv(name);
+    return v == null || v.isEmpty() ? fallback : v;
+  }
 
-    private static int writeEntry(JarOutputStream jos, Set<String> written,
-                                  String name, byte[] bytes) throws Exception {
-        if (!written.add(name)) return 0;
-        jos.putNextEntry(new JarEntry(name));
-        jos.write(bytes);
-        jos.closeEntry();
-        return 1;
-    }
+  private static String usage() {
+    return """
+        QPair packer - PairIP-style protection for JAR, APK and APKS
 
-    private static Path selfLocation() throws Exception {
-        URL url = Main.class.getProtectionDomain().getCodeSource().getLocation();
-        return Path.of(url.toURI());
-    }
+        Android APK/APKS:
+          --input app.apk|app.apks --output packed.apk|packed.apks
+          --app-id com.example.app        (default: package name)
+          --keystore release.jks --key-alias release
+                                          (passwords: QPAIR_KS_PASS/QPAIR_KEY_PASS)
+          --debug-sign                    sign with the Android debug key (testing)
+          --strict                        block debugger/root/emulator at runtime
+          --require-installer com.android.vending
+          --stub-dex dist/android/classes.dex
+          --native-dir dist/android/lib   (<abi>/libqpair_native.so)
 
-    private static Map<String, String> parse(String[] args) {
-        Map<String, String> m = new HashMap<>();
-        for (int i = 0; i + 1 < args.length; i++) {
-            if (args[i].startsWith("--")) m.put(args[i].substring(2), args[++i]);
-        }
-        return m;
-    }
+        JAR:
+          --in app.jar --out packed.jar
+          --app-id com.example.app --main com.example.Main
+          --runtime-jar dist/qpair-runtime.jar --native-dir dist/native
+
+        java -jar qpair.jar native-check
+        """;
+  }
 }
