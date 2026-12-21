@@ -171,7 +171,7 @@ public final class Main {
     for (int i = 0; i < args.length; i++) {
       String arg = args[i];
       if (arg.startsWith("--")) {
-        String key = arg.substring(2);
+        String key = arg.substring(2); if (key.equals("in")) key = "input"; if (key.equals("out")) key = "output"; if (key.equals("main")) key = "main-class";
         if (key.equals("debug-sign") || key.equals("strict") || key.equals("help")) {
           opts.put(key, "1");
         } else if (i + 1 < args.length) {
