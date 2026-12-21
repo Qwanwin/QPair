@@ -19,11 +19,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Build packer + separate runtime lib, pack + run sample
+      # Supabase link is baked hidden into the native C++ lib from secrets.
+      # Set repo secrets QPAIR_SUPABASE_URL + QPAIR_SUPABASE_ANON_KEY, then
+      # re-run this workflow (Actions > build > Run workflow). Never commit
+      # those values. Without secrets the build still passes with
+      # supabaseConfigured=false.
+      - name: Build one all-in-one jar (packer + runtime + native Supabase lib) and run packed sample alone
+        env:
+          QPAIR_SUPABASE_URL: ${{ secrets.QPAIR_SUPABASE_URL }}
+          QPAIR_SUPABASE_ANON_KEY: ${{ secrets.QPAIR_SUPABASE_ANON_KEY }}
         run: bash build.sh
-      - name: Upload jars
+      - name: Upload all-in-one jars
         uses: actions/upload-artifact@v4
         with:
-          name: qpair-jars
+          name: qpair-all-in-one
           path: dist/*.jar
           if-no-files-found: error
