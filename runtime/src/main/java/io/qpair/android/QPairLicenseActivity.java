@@ -32,7 +32,7 @@ public final class QPairLicenseActivity extends Activity {
       String testLicense = getIntent().getStringExtra(EXTRA_TEST_LICENSE);
       if (testLicense != null && !testLicense.trim().isEmpty()) {
         QPairStore.saveLicense(this, testLicense.trim());
-        restartApp();
+        activateAndLaunch();
         return;
       }
     }
@@ -64,7 +64,7 @@ public final class QPairLicenseActivity extends Activity {
         return;
       }
       QPairStore.saveLicense(this, license);
-      restartApp();
+      activateAndLaunch();
     });
     root.addView(activate);
     Button retry = new Button(this);
@@ -74,7 +74,7 @@ public final class QPairLicenseActivity extends Activity {
     setContentView(root);
   }
 
-  private void restartApp() {
+  private void activateAndLaunch() { new Thread(() -> { boolean ok = QPairApplication.retryUnlock(this); runOnUiThread(() -> { if (ok) { Intent launch = new Intent(this, QPairStartupActivity.class); launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK); startActivity(launch); } else { Intent license = new Intent(this, QPairLicenseActivity.class); license.putExtra(EXTRA_ERROR, QPairApplication.failureMessage); startActivity(license); } finish(); }); }).start(); } private void restartApp() {
     Intent launch = new Intent(this, QPairStartupActivity.class);
     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
     PendingIntent pending = PendingIntent.getActivity(this, 0x5150, launch,
