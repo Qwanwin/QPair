@@ -1,7 +1,9 @@
 package io.qpair.packer;
 
 import io.qpair.core.Crypto;
+import io.qpair.core.NativeSupabase;
 import java.io.InputStream;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -9,115 +11,184 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import java.util.stream.Stream;
 
 /**
- * QPair jar packer.
+ * QPair all-in-one jar packer.
  *
- * Usage: java -jar qpair-packer.jar --in app.jar --out app-packed.jar
+ * Usage: java -jar qpair.jar --in app.jar --out app-packed.jar
  *        --main com.example.Main [--app-id my-app] [--key-b64 BASE64]
+ *        java -jar qpair.jar native-check
  *
- * Every entry is AES-256-GCM encrypted to qpair/data/N.enc and the entry
+ * The packed jar is ONE self-contained jar: the QPair runtime classes and
+ * the native C++ Supabase lib (natives/<os>-<arch>/) are copied from this
+ * qpair.jar into the packed jar. No qpair-runtime.jar beside it, no
+ * Class-Path in the manifest. --runtime <jar> overrides the runtime source
+ * (legacy/dev only).
+ *
+ * Every app entry is AES-256-GCM encrypted to qpair/data/N.enc and the entry
  * names live only in the encrypted qpair/index.enc. Without --key-b64 a
  * fresh key is generated and printed once as KEY_B64=...; store it in
  * Supabase (supabase/schema.sql). It is never written into the packed jar.
  */
 public final class Main {
-  private Main() {}
+    private Main() {}
 
-  public static void main(String[] args) throws Exception {
-    Map<String, String> opt = parse(args);
-    String in = required(opt, "in");
-    String out = required(opt, "out");
-    String mainClass = required(opt, "main");
-    String appId = opt.getOrDefault("app-id", "default");
-    byte[] key = opt.containsKey("key-b64")
-        ? Base64.getDecoder().decode(opt.get("key-b64"))
-        : Crypto.newKey();
-    if (key.length != 32) {
-      throw new IllegalArgumentException("--key-b64 must decode to 32 bytes");
-    }
-    String mainPath = mainClass.replace('.', '/') + ".class";
-    Manifest manifest = new Manifest();
-    Attributes attrs = manifest.getMainAttributes();
-    attrs.put(Attributes.Name.MANIFEST_VERSION, "1.0");
-    attrs.put(Attributes.Name.MAIN_CLASS, "io.qpair.core.QPairLauncher");
-    attrs.put(Attributes.Name.CLASS_PATH, "qpair-runtime.jar");
-    attrs.putValue("QPair-App-Id", appId);
-    attrs.putValue("QPair-Main-Class", mainClass);
-    List<String> index = new ArrayList<>();
-    try (JarFile src = new JarFile(in)) {
-      if (src.getJarEntry(mainPath) == null) {
-        throw new IllegalArgumentException("Main class not in input jar: " + mainClass);
-      }
-      try (JarOutputStream dst = new JarOutputStream(
-          Files.newOutputStream(Path.of(out)), manifest)) {
-        Enumeration<JarEntry> e = src.entries();
-        int i = 0;
-        while (e.hasMoreElements()) {
-          JarEntry entry = e.nextElement();
-          String name = entry.getName();
-          if (entry.isDirectory()
-              || name.equals("META-INF/MANIFEST.MF")
-              || isSignature(name)) {
-            continue;
-          }
-          byte[] plain;
-          try (InputStream is = src.getInputStream(entry)) {
-            plain = is.readAllBytes();
-          }
-          String id = Integer.toString(i++);
-          dst.putNextEntry(new JarEntry("qpair/data/" + id + ".enc"));
-          dst.write(Crypto.encrypt(key, plain));
-          dst.closeEntry();
-          index.add(name + "\t" + id);
+    public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("native-check")) {
+            System.out.println(NativeSupabase.check());
+            return;
         }
-        dst.putNextEntry(new JarEntry("qpair/index.enc"));
-        dst.write(Crypto.encrypt(key,
-            String.join("\n", index).getBytes(StandardCharsets.UTF_8)));
-        dst.closeEntry();
-        dst.putNextEntry(new JarEntry("META-INF/qpair.properties"));
-        dst.write(("appId=" + appId + "\nmainClass=" + mainClass + "\n")
-            .getBytes(StandardCharsets.UTF_8));
-        dst.closeEntry();
-      }
+        Map<String, String> opt = parse(args);
+        String in = opt.get("in");
+        String out = opt.get("out");
+        String mainClass = opt.get("main");
+        if (in == null || out == null || mainClass == null) {
+            System.err.println("usage: java -jar qpair.jar --in app.jar --out app-packed.jar"
+                + " --main com.example.Main [--app-id my-app] [--key-b64 BASE64]");
+            System.err.println("       java -jar qpair.jar native-check");
+            System.exit(2);
+        }
+        String appId = opt.getOrDefault("app-id", "default");
+        byte[] key;
+        boolean generated = false;
+        if (opt.containsKey("key-b64")) {
+            key = Base64.getDecoder().decode(opt.get("key-b64"));
+        } else {
+            key = Crypto.newKey();
+            generated = true;
+        }
+        if (key.length != 32) throw new IllegalArgumentException("key must be 32 bytes (AES-256)");
+
+        Manifest mf = new Manifest();
+        Attributes a = mf.getMainAttributes();
+        a.put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        a.put(Attributes.Name.MAIN_CLASS, "io.qpair.core.QPairLauncher");
+        a.putValue("QPair-App-Id", appId);
+        a.putValue("QPair-Main-Class", mainClass);
+        a.putValue("QPair-All-In-One", "true");
+        // Deliberately NO Class-Path: runtime + native lib are inside this jar.
+
+        List<String> index = new ArrayList<>();
+        Set<String> written = new HashSet<>();
+        int runtimeEntries;
+        try (JarFile src = new JarFile(in);
+             JarOutputStream jos = new JarOutputStream(Files.newOutputStream(Path.of(out)), mf)) {
+            runtimeEntries = embedRuntime(jos, written, opt.get("runtime"));
+            int n = 0;
+            Enumeration<JarEntry> en = src.entries();
+            while (en.hasMoreElements()) {
+                JarEntry e = en.nextElement();
+                String name = e.getName();
+                String upper = name.toUpperCase(Locale.ROOT);
+                if (e.isDirectory()) continue;
+                if (upper.equals("META-INF/MANIFEST.MF")) continue;
+                if (upper.startsWith("META-INF/")
+                        && (upper.endsWith(".SF") || upper.endsWith(".RSA")
+                            || upper.endsWith(".DSA") || upper.endsWith(".EC"))) continue;
+                if (written.contains(name) || name.startsWith("qpair/")
+                        || name.startsWith("io/qpair/core/") || name.startsWith("natives/")) {
+                    throw new IllegalArgumentException(
+                        "app entry collides with QPair runtime: " + name);
+                }
+                byte[] plain;
+                try (InputStream is = src.getInputStream(e)) { plain = is.readAllBytes(); }
+                String encName = "qpair/data/" + n + ".enc";
+                jos.putNextEntry(new JarEntry(encName));
+                jos.write(Crypto.encrypt(key, plain));
+                jos.closeEntry();
+                written.add(encName);
+                index.add(name + "\t" + encName);
+                n++;
+            }
+            jos.putNextEntry(new JarEntry("qpair/index.enc"));
+            jos.write(Crypto.encrypt(key,
+                String.join("\n", index).getBytes(StandardCharsets.UTF_8)));
+            jos.closeEntry();
+        }
+        System.out.println("packed " + in + " -> " + out + " (" + index.size()
+            + " entries encrypted, " + runtimeEntries
+            + " runtime+native entries embedded, all-in-one)");
+        if (generated) System.out.println("KEY_B64=" + Base64.getEncoder().encodeToString(key));
     }
-    System.out.println("Packed " + in + " -> " + out
-        + " (" + index.size() + " entries, appId=" + appId + ")");
-    System.out.println("KEY_B64=" + Base64.getEncoder().encodeToString(key));
-    System.out.println(
-        "Store KEY_B64 in Supabase qpair_licenses.key_b64; do not ship it in the jar.");
-  }
 
-  private static boolean isSignature(String name) {
-    String upper = name.toUpperCase(Locale.ROOT);
-    return upper.startsWith("META-INF/")
-        && (upper.endsWith(".SF") || upper.endsWith(".RSA")
-            || upper.endsWith(".DSA") || upper.endsWith(".EC"));
-  }
-
-  private static Map<String, String> parse(String[] args) {
-    Map<String, String> map = new HashMap<>();
-    for (int i = 0; i < args.length; i++) {
-      if (!args[i].startsWith("--") || i + 1 >= args.length) {
-        throw new IllegalArgumentException(
-            "Expected --name value, got: " + args[i]);
-      }
-      map.put(args[i].substring(2), args[++i]);
+    /**
+     * Copies runtime classes + native lib into the packed jar, from
+     * --runtime <jar> if given, else from this qpair.jar itself
+     * (or from the classes directory when run unpackaged in dev).
+     */
+    private static int embedRuntime(JarOutputStream jos, Set<String> written,
+                                    String runtimeJar) throws Exception {
+        Path source = runtimeJar != null ? Path.of(runtimeJar) : selfLocation();
+        int count = 0;
+        boolean sawLauncher = false;
+        boolean sawNative = false;
+        if (Files.isDirectory(source)) {
+            try (Stream<Path> walk = Files.walk(source)) {
+                for (Path p : walk.filter(Files::isRegularFile).toList()) {
+                    String name = source.relativize(p).toString().replace('\\', '/');
+                    if (!isRuntimeEntry(name)) continue;
+                    count += writeEntry(jos, written, name, Files.readAllBytes(p));
+                    sawLauncher |= name.equals("io/qpair/core/QPairLauncher.class");
+                    sawNative |= name.startsWith("natives/");
+                }
+            }
+        } else {
+            try (JarFile jar = new JarFile(source.toFile())) {
+                Enumeration<JarEntry> en = jar.entries();
+                while (en.hasMoreElements()) {
+                    JarEntry e = en.nextElement();
+                    String name = e.getName();
+                    if (e.isDirectory() || !isRuntimeEntry(name)) continue;
+                    byte[] bytes;
+                    try (InputStream is = jar.getInputStream(e)) { bytes = is.readAllBytes(); }
+                    count += writeEntry(jos, written, name, bytes);
+                    sawLauncher |= name.equals("io/qpair/core/QPairLauncher.class");
+                    sawNative |= name.startsWith("natives/");
+                }
+            }
+        }
+        if (!sawLauncher || !sawNative) {
+            throw new IllegalStateException("runtime source " + source
+                + " is missing " + (!sawLauncher ? "QPairLauncher" : "natives/<os>-<arch>/ lib")
+                + "; build the all-in-one jar first (./build.sh)");
+        }
+        return count;
     }
-    return map;
-  }
 
-  private static String required(Map<String, String> opt, String name) {
-    String v = opt.get(name);
-    if (v == null) throw new IllegalArgumentException("Missing --" + name);
-    return v;
-  }
+    private static boolean isRuntimeEntry(String name) {
+        return name.startsWith("io/qpair/core/") || name.startsWith("natives/");
+    }
+
+    private static int writeEntry(JarOutputStream jos, Set<String> written,
+                                  String name, byte[] bytes) throws Exception {
+        if (!written.add(name)) return 0;
+        jos.putNextEntry(new JarEntry(name));
+        jos.write(bytes);
+        jos.closeEntry();
+        return 1;
+    }
+
+    private static Path selfLocation() throws Exception {
+        URL url = Main.class.getProtectionDomain().getCodeSource().getLocation();
+        return Path.of(url.toURI());
+    }
+
+    private static Map<String, String> parse(String[] args) {
+        Map<String, String> m = new HashMap<>();
+        for (int i = 0; i + 1 < args.length; i++) {
+            if (args[i].startsWith("--")) m.put(args[i].substring(2), args[++i]);
+        }
+        return m;
+    }
 }
