@@ -137,7 +137,7 @@ else
   find runtime/src/main/java/io/qpair/core runtime/src/main/java/io/qpair/android \
       -name '*.java' ! -name 'QPairLauncher.java' ! -name 'QPairClassLoader.java' \
       > build/android-sources.txt
-  javac -encoding UTF-8 -source 11 -target 11 -bootclasspath "$ANDROID_JAR" \
+  javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$ANDROID_JAR" \
     -classpath "$ANDROID_JAR" -d build/android-classes @build/android-sources.txt
   "$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" \
     --output build/android-dex \
@@ -163,7 +163,7 @@ else
   # Sample APK (original, debug-signed) with aapt2 + d8, no Gradle.
   mkdir -p build/sample-android-classes build/sample-android-dex
   find sample-android/src -name '*.java' > build/sample-android-sources.txt
-  javac -encoding UTF-8 -source 11 -target 11 -bootclasspath "$ANDROID_JAR" \
+  javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$ANDROID_JAR" \
     -classpath "$ANDROID_JAR" -d build/sample-android-classes \
     @build/sample-android-sources.txt
   "$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" \
