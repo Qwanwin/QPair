@@ -21,24 +21,30 @@ import java.util.zip.ZipEntry;
  *
  * <pre>
  * Android:
- *   java -jar qpair-packer.jar --input app.apk --output app-qpair.apk \
- *       --app-id com.example.app --keystore release.jks --key-alias release
- *   java -jar qpair-packer.jar --input app.apks --output app-qpair.apks \
- *       --debug-sign            # VM/emulator testing only
+ *   java -jar qpair.jar --input app.apk --output app-qpair.apk \
+ *       --keystore release.jks --key-alias release
+ *   java -jar qpair.jar --input app.apks --output app-qpair.apks --debug-sign
  * JAR:
- *   java -jar qpair-packer.jar --input app.jar --output app-qpair.jar \
- *       --app-id com.example.app --main-class com.example.Main
+ *   java -jar qpair.jar --in app.jar --out app-qpair.jar \
+ *       --main com.example.Main --app-id com.example.app
+ *   java -jar qpair.jar native-check
  * </pre>
  *
  * The packer prints the server key share to register in Supabase
- * ({@code qpair_keys.key_b64}) together with a license key to give the
+ * ({@code qpair_licenses.key_b64}) together with a license key to give the
  * user. The payload key itself is split and never printed.
  */
 public final class Main {
   private Main() {}
 
   public static void main(String[] args) throws Exception {
-    if (args.length > 0 && args[0].equals("native-check")) {       System.out.println("platform=" + io.qpair.core.NativeSupabase.platform());       System.out.println("native=" + io.qpair.core.NativeSupabase.version());       System.out.println("supabaseConfigured=" + io.qpair.core.NativeSupabase.check());       return;     }     Map<String, String> opts = parseArgs(args);
+    if (args.length > 0 && args[0].equals("native-check")) {
+      System.out.println("platform=" + io.qpair.core.NativeSupabase.platform());
+      System.out.println("native=" + io.qpair.core.NativeSupabase.version());
+      System.out.println("supabaseConfigured=" + io.qpair.core.NativeSupabase.check());
+      return;
+    }
+    Map<String, String> opts = parseArgs(args);
     if (opts.containsKey("help") || !opts.containsKey("input")) {
       System.out.println(usage());
       if (!opts.containsKey("help")) System.exit(2);
@@ -84,8 +90,8 @@ public final class Main {
               envOr("QPAIR_NATIVE_DIR", "dist/native"))));
       System.out.println("packed " + input + " -> " + output);
     } else {
-      throw new IllegalArgumentException("unsupported input (expected .apk, .apks or .jar): "
-          + input);
+      throw new IllegalArgumentException(
+          "unsupported input (expected .apk, .apks or .jar): " + input);
     }
 
     String license = "QPAIR-" + Base64.getUrlEncoder().withoutPadding()
@@ -94,22 +100,36 @@ public final class Main {
     System.out.println("Register in Supabase (supabase/schema.sql):");
     System.out.println("  app_id       = " + appId);
     System.out.println("  license_key  = " + license + "   (give this to the user)");
-    System.out.println("  key_b64      = " + serverShareB64 + "   (server share, keep private)");
-    System.out.println("LICENSE_KEY=" + license);     System.out.println("KEY_B64=" + serverShareB64);     System.out.println("The payload key is split with the native library; neither "
-        System.out.println("The payload key is split; neither share alone can decrypt.");
+    System.out.println("  key_b64      = " + serverShareB64
+        + "   (server share, keep private)");
+    System.out.println("LICENSE_KEY=" + license);
+    System.out.println("KEY_B64=" + serverShareB64);
+    System.out.println("The payload key is split with the native library; "
+        + "neither share alone can decrypt the app.");
   }
 
   private static String packJar(Path input, Path output, String appId, String mainClass,
                                 boolean strict, Path runtimeJar, Path nativeDir)
       throws Exception {
-    if (!Files.exists(runtimeJar)) {       // All-in-one qpair.jar carries the runtime + natives itself.       try {         Path own = Path.of(Main.class.getProtectionDomain()             .getCodeSource().getLocation().toURI());         if (Files.isRegularFile(own)) runtimeJar = own;       } catch (Exception ignored) {         // Fall through to the clear error below.       }     }     if (!Files.exists(runtimeJar)) {
+    if (!Files.exists(runtimeJar)) {
+      try {
+        Path own = Path.of(Main.class.getProtectionDomain()
+            .getCodeSource().getLocation().toURI());
+        if (Files.isRegularFile(own)) runtimeJar = own;
+      } catch (Exception ignored) {
+        // Fall through to the clear error below.
+      }
+    }
+    if (!Files.exists(runtimeJar)) {
       throw new IllegalArgumentException("runtime jar not found: " + runtimeJar
-          + " (run ./build.sh first)");
+          + " (run bash ./build.sh first)");
     }
     byte[] payloadKey = Crypto.newKey();
     byte[] nativeShare = Crypto.newKey();
     byte[] serverShare = new byte[32];
-    for (int i = 0; i < 32; i++) serverShare[i] = (byte) (payloadKey[i] ^ nativeShare[i]);
+    for (int i = 0; i < 32; i++) {
+      serverShare[i] = (byte) (payloadKey[i] ^ nativeShare[i]);
+    }
 
     KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
     generator.initialize(new ECGenParameterSpec("secp256r1"));
@@ -120,7 +140,8 @@ public final class Main {
     List<PackSupport.Entry> out = new ArrayList<>();
     List<String> payloadEntries = new ArrayList<>();
     for (PackSupport.Entry e : PackSupport.readZip(Files.readAllBytes(input))) {
-      if (e.name.equals("META-INF/MANIFEST.MF") || PackSupport.isSignatureEntry(e.name)) {
+      if (e.name.equals("META-INF/MANIFEST.MF")
+          || PackSupport.isSignatureEntry(e.name)) {
         continue;
       }
       String payloadName = "qpair/payload/" + e.name;
@@ -133,23 +154,33 @@ public final class Main {
     PackSupport.ConfigBundle config = PackSupport.createConfig(
         appId, "", mainClass, "", "", "", strict,
         payloadEntries, List.of(), configKeys);
-    out.add(new PackSupport.Entry("qpair/config.properties", ZipEntry.DEFLATED, config.config));
+    out.add(new PackSupport.Entry("qpair/config.properties",
+        ZipEntry.DEFLATED, config.config));
     out.add(new PackSupport.Entry("qpair/config.pub", ZipEntry.DEFLATED,
         config.pub.getBytes(StandardCharsets.UTF_8)));
     out.add(new PackSupport.Entry("qpair/config.sig", ZipEntry.DEFLATED,
         config.sig.getBytes(StandardCharsets.UTF_8)));
 
-    // Runtime classes (desktop core only) stay readable: they are the shell.
-    for (PackSupport.Entry e : PackSupport.readZip(Files.readAllBytes(runtimeJar))) {
-      if (e.name.startsWith("io/qpair/core/") && e.name.endsWith(".class")) out.add(e);
+    List<PackSupport.Entry> runtimeEntries =
+        PackSupport.readZip(Files.readAllBytes(runtimeJar));
+    for (PackSupport.Entry e : runtimeEntries) {
+      if (e.name.startsWith("io/qpair/core/") && e.name.endsWith(".class")) {
+        out.add(e);
+      }
     }
-    // Native libraries per platform, patched with share + config-key hash.     if (!Files.isDirectory(nativeDir)) {       // Take natives/<platform>/ entries from the runtime/all-in-one jar.       for (PackSupport.Entry e : PackSupport.readZip(Files.readAllBytes(runtimeJar))) {         if (e.name.startsWith("natives/")) {           out.add(new PackSupport.Entry(e.name, ZipEntry.DEFLATED,               PackSupport.patchNative(e.data, nativeShare, pubHash)));         }       }     }
     if (Files.isDirectory(nativeDir)) {
       try (var stream = Files.walk(nativeDir)) {
         for (Path lib : stream.filter(Files::isRegularFile).sorted().toList()) {
           String rel = nativeDir.relativize(lib).toString().replace('\\', '/');
           out.add(new PackSupport.Entry("natives/" + rel, ZipEntry.DEFLATED,
               PackSupport.patchNative(Files.readAllBytes(lib), nativeShare, pubHash)));
+        }
+      }
+    } else {
+      for (PackSupport.Entry e : runtimeEntries) {
+        if (e.name.startsWith("natives/")) {
+          out.add(new PackSupport.Entry(e.name, ZipEntry.DEFLATED,
+              PackSupport.patchNative(e.data, nativeShare, pubHash)));
         }
       }
     }
@@ -171,7 +202,10 @@ public final class Main {
     for (int i = 0; i < args.length; i++) {
       String arg = args[i];
       if (arg.startsWith("--")) {
-        String key = arg.substring(2); if (key.equals("in")) key = "input"; if (key.equals("out")) key = "output"; if (key.equals("main")) key = "main-class";
+        String key = arg.substring(2);
+        if (key.equals("in")) key = "input";
+        if (key.equals("out")) key = "output";
+        if (key.equals("main")) key = "main-class";
         if (key.equals("debug-sign") || key.equals("strict") || key.equals("help")) {
           opts.put(key, "1");
         } else if (i + 1 < args.length) {
@@ -183,7 +217,6 @@ public final class Main {
         positional.add(arg);
       }
     }
-    // Short aliases from v1: --in, --out, --main     if (opts.containsKey("in")) opts.putIfAbsent("input", opts.get("in"));     if (opts.containsKey("out")) opts.putIfAbsent("output", opts.get("out"));     if (opts.containsKey("main")) opts.putIfAbsent("main-class", opts.get("main"));     // Positional compatibility: <input> <output> [main-class] [app-id]
     if (!positional.isEmpty()) opts.putIfAbsent("input", positional.get(0));
     if (positional.size() > 1) opts.putIfAbsent("output", positional.get(1));
     if (positional.size() > 2) opts.putIfAbsent("main-class", positional.get(2));
@@ -221,9 +254,11 @@ public final class Main {
           --native-dir dist/android/lib   (<abi>/libqpair_native.so)
 
         JAR:
-          --input app.jar --output packed.jar
-          --app-id com.example.app --main-class com.example.Main
+          --in app.jar --out packed.jar
+          --app-id com.example.app --main com.example.Main
           --runtime-jar dist/qpair-runtime.jar --native-dir dist/native
+
+        java -jar qpair.jar native-check
         """;
   }
 }
