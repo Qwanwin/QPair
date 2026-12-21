@@ -53,7 +53,7 @@ public final class QPairLauncher {
         }
         byte[] key = SupabaseKeyClient.resolveKey(appId);
         String indexText = new String(Crypto.decrypt(key, indexEnc), StandardCharsets.UTF_8);
-        Map<String, byte[]> plain = new HashMap<>();
+        Map<String, byte[]> entries = new HashMap<>();
         for (String line : indexText.split("\\n")) {
             if (line.isBlank()) continue;
             String[] parts = line.split("\\t", 2);
@@ -63,10 +63,10 @@ public final class QPairLauncher {
                 ? parts[1] : "qpair/data/" + parts[1] + ".enc";
             byte[] enc = encrypted.get(encName);
             if (enc == null) throw new IOException("missing encrypted entry " + encName);
-            plain.put(parts[0], Crypto.decrypt(key, enc));
+            entries.put(parts[0], enc);
         }
         ClassLoader parent = QPairLauncher.class.getClassLoader();
-        QPairClassLoader loader = new QPairClassLoader(plain, parent);
+        QPairClassLoader loader = new QPairClassLoader(entries, key, parent);
         Thread.currentThread().setContextClassLoader(loader);
         Class<?> main = Class.forName(mainClass, true, loader);
         Method m = main.getMethod("main", String[].class);
