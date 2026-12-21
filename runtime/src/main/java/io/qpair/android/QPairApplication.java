@@ -76,7 +76,7 @@ public class QPairApplication extends Application {
     super.attachBaseContext(base);
     try {
       loadPayload(base);
-      payloadReady = true;
+      payloadReady = true; QPairProviderProxy.initDelegates();
       Log.i(TAG, "payload ready app=" + config.appId);
     } catch (Throwable t) {
       // Never crash here: the license/startup activity must be able to run
@@ -86,7 +86,7 @@ public class QPairApplication extends Application {
     }
   }
 
-  static synchronized boolean retryUnlock(Context context) { if (payloadReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof QPairApplication)) return false; try { ((QPairApplication) app).loadPayload(app); payloadReady = true; failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = t.getMessage() == null ? t.toString() : t.getMessage(); Log.w(TAG, "retry unlock failed: " + failureMessage); return false; } } private void loadPayload(Context base) throws Exception {
+  static synchronized boolean retryUnlock(Context context) { if (payloadReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof QPairApplication)) return false; try { ((QPairApplication) app).loadPayload(app); payloadReady = true; QPairProviderProxy.initDelegates(); failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = t.getMessage() == null ? t.toString() : t.getMessage(); Log.w(TAG, "retry unlock failed: " + failureMessage); return false; } } private void loadPayload(Context base) throws Exception {
     byte[] configBytes = readAsset(base, "qpair/config.properties");
     byte[] pubKey = QPairConfig.decodeBase64(
         new String(readAsset(base, "qpair/config.pub"), StandardCharsets.UTF_8));
