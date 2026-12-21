@@ -53,7 +53,7 @@ echo "license gate OK"
 
 echo "== wrong license must not activate =="
 adb logcat -c
-adb shell am start -n "$PKG/io.qpair.android.QPairLicenseActivity" \
+adb shell am start -n "$PKG/io.qpair.android.QPairStartupActivity" \
   --es qpair_license QPAIR-wrong-license-for-test
 sleep 6
 if adb logcat -d | grep -q 'QPAIR_SAMPLE_OK'; then
@@ -64,7 +64,7 @@ echo "wrong license rejected OK"
 echo "== correct license activates (debuggable sample test hook) =="
 adb shell pm clear "$PKG" >/dev/null
 adb logcat -c
-adb shell am start -n "$PKG/io.qpair.android.QPairLicenseActivity" \
+adb shell am start -n "$PKG/io.qpair.android.QPairStartupActivity" \
   --es qpair_license "$QPAIR_MOCK_LICENSE"
 wait_for_log 'QPAIR_SAMPLE_APP_OK'
 wait_for_log 'QPAIR_SAMPLE_PROVIDER_OK'
