@@ -2,3 +2,10 @@ build/
 dist/
 *.class
 .DS_Store
+# Generated native config: contains the XOR-encoded Supabase link.
+# Baked from build secrets - NEVER commit.
+qpair_config.h
+*.so
+*.dylib
+*.dll
+.env
