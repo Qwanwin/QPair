@@ -2,6 +2,7 @@ package io.qpair.packer;
 
 import io.qpair.core.Crypto;
 import io.qpair.core.NativeSupabase;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +16,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
@@ -79,14 +81,22 @@ public final class Main {
         a.putValue("QPair-All-In-One", "true");
         // Deliberately NO Class-Path: runtime + native lib are inside this jar.
 
+        Properties cfg = new Properties();
+        cfg.setProperty("appId", appId);
+        cfg.setProperty("mainClass", mainClass);
+        ByteArrayOutputStream cfgBytes = new ByteArrayOutputStream();
+        cfg.store(cfgBytes, "QPair");
+
         List<String> index = new ArrayList<>();
         Set<String> written = new HashSet<>();
         int runtimeEntries;
         try (JarFile src = new JarFile(in);
              JarOutputStream jos = new JarOutputStream(Files.newOutputStream(Path.of(out)), mf)) {
-            jos.putNextEntry(new JarEntry("META-INF/qpair.properties"));             jos.write(("appId=" + appId + "
-mainClass=" + mainClass + "
-")                 .getBytes(StandardCharsets.UTF_8));             jos.closeEntry();             written.add("META-INF/qpair.properties");             runtimeEntries = embedRuntime(jos, written, opt.get("runtime"));
+            jos.putNextEntry(new JarEntry("META-INF/qpair.properties"));
+            jos.write(cfgBytes.toByteArray());
+            jos.closeEntry();
+            written.add("META-INF/qpair.properties");
+            runtimeEntries = embedRuntime(jos, written, opt.get("runtime"));
             int n = 0;
             Enumeration<JarEntry> en = src.entries();
             while (en.hasMoreElements()) {
@@ -110,7 +120,7 @@ mainClass=" + mainClass + "
                 jos.write(Crypto.encrypt(key, plain));
                 jos.closeEntry();
                 written.add(encName);
-                index.add(name + "\t" + encName);
+                index.add(name + "\t" + n);
                 n++;
             }
             jos.putNextEntry(new JarEntry("qpair/index.enc"));
