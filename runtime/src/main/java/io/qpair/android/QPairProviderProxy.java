@@ -18,12 +18,12 @@ import android.util.Log;
  * the real provider; before activation it answers with empty results.
  */
 public class QPairProviderProxy extends ContentProvider {
-  private ContentProvider delegate;
+  private static final java.util.List<QPairProviderProxy> INSTANCES = java.util.Collections.synchronizedList(new java.util.ArrayList<QPairProviderProxy>()); private ContentProvider delegate; static void initDelegates() { java.util.List<QPairProviderProxy> copy; synchronized (INSTANCES) { copy = new java.util.ArrayList<>(INSTANCES); } for (QPairProviderProxy p : copy) p.delegate(); }
   private ProviderInfo info;
 
   @Override
   public void attachInfo(android.content.Context context, ProviderInfo info) {
-    this.info = info;
+    this.info = info; if (!INSTANCES.contains(this)) INSTANCES.add(this);
     super.attachInfo(context, info);
   }
 
