@@ -7,84 +7,147 @@ import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 
 /**
- * JNI bridge to the native (C++) Supabase client.
+ * JNI bridge to the native (C++) layer.
  *
- * The Supabase URL + anon key never exist in Java, in the manifest or in
- * runtime env vars: they are XOR-encoded into the native library at build
- * time (from CI secrets) and decoded only inside C++ while the RPC runs.
- * The native library ships inside the single all-in-one jar under
- * natives/<os>-<arch>/ and is extracted to a temp dir on first use.
+ * <p>The Supabase URL + anon key never exist in Java bytecode or in the
+ * APK/JAR string table: they are XOR-encoded into the native library at
+ * build time (from CI secrets) and decoded only inside native code.
+ *
+ * <p>Loading differs by platform, PairIP-style:
+ * <ul>
+ *   <li>Android: the packer places {@code lib/<abi>/libqpair_native.so} in
+ *       the APK/APKS and the stub calls {@link System#loadLibrary}.</li>
+ *   <li>Desktop JAR: the library ships under {@code natives/<os>-<arch>/}
+ *       and is extracted to a private temp file.</li>
+ * </ul>
+ * The packer patches two 32-byte slots in every copy of the library: the
+ * payload key share and the SHA-256 of the config-signing public key.
  */
 public final class NativeSupabase {
-    private static boolean loaded;
+  private static boolean loaded;
 
-    private NativeSupabase() {}
+  private NativeSupabase() {}
 
-    public static synchronized void ensureLoaded() {
-        if (loaded) return;
-        String override = System.getenv("QPAIR_NATIVE_LIB");
-        try {
-            if (override != null && !override.isBlank()) {
-                System.load(Path.of(override).toAbsolutePath().toString());
-            } else {
-                String resource = "/natives/" + platform() + "/" + libName();
-                try (InputStream in = NativeSupabase.class.getResourceAsStream(resource)) {
-                    if (in == null) {
-                        throw new IllegalStateException(
-                            "native lib " + resource + " not inside this jar; "
-                            + "rebuild QPair on " + platform() + " (./build.sh)");
-                    }
-                    Path dir = Files.createTempDirectory("qpair-native");
-                    Path lib = dir.resolve(libName());
-                    Files.copy(in, lib, StandardCopyOption.REPLACE_EXISTING);
-                    lib.toFile().deleteOnExit();
-                    dir.toFile().deleteOnExit();
-                    System.load(lib.toAbsolutePath().toString());
-                }
-            }
-            loaded = true;
-        } catch (IllegalStateException e) {
-            throw e;
-        } catch (Throwable e) {
-            throw new IllegalStateException(
-                "failed to load QPair native lib for " + platform() + ": " + e, e);
-        }
+  public static boolean isAndroid() {
+    String vm = System.getProperty("java.vm.name", "");
+    String vendor = System.getProperty("java.vendor", "");
+    return vm.toLowerCase(Locale.ROOT).contains("dalvik")
+        || vendor.toLowerCase(Locale.ROOT).contains("android")
+        || System.getenv("ANDROID_ROOT") != null;
+  }
+
+  public static String platform() {
+    String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+    String cpu;
+    if (arch.contains("aarch64") || arch.contains("arm64")) cpu = "arm64";
+    else if (arch.contains("arm")) cpu = "arm";
+    else if (arch.contains("64")) cpu = "x64";
+    else cpu = "x86";
+    if (isAndroid()) return "android-" + cpu;
+    String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+    if (os.contains("win")) return "windows-" + cpu;
+    if (os.contains("mac") || os.contains("darwin")) return "macos-" + cpu;
+    return "linux-" + cpu;
+  }
+
+  public static synchronized void ensureLoaded() {
+    if (loaded) return;
+    if (isAndroid()) {
+      try {
+        System.loadLibrary("qpair_native");
+        loaded = true;
+        return;
+      } catch (UnsatisfiedLinkError e) {
+        throw new IllegalStateException(
+            "libqpair_native.so missing for this ABI (" + platform() + ")", e);
+      }
     }
-
-    public static String platform() {
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
-        String osPart = os.contains("win") ? "windows"
-            : (os.contains("mac") || os.contains("darwin")) ? "macos" : "linux";
-        String archPart = switch (arch) {
-            case "amd64", "x86_64", "x64" -> "x86_64";
-            case "aarch64", "arm64" -> "aarch64";
-            default -> arch;
-        };
-        return osPart + "-" + archPart;
+    String lib = libFileName();
+    String resource = "/natives/" + platform() + "/" + lib;
+    try (InputStream in = NativeSupabase.class.getResourceAsStream(resource)) {
+      if (in == null) {
+        // Development / system-installed fallback.
+        System.loadLibrary("qpair_native");
+        loaded = true;
+        return;
+      }
+      Path dir = Files.createTempDirectory("qpair-native-");
+      Path out = dir.resolve(lib);
+      Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
+      out.toFile().setExecutable(true, true);
+      out.toFile().setReadable(true, true);
+      System.load(out.toAbsolutePath().toString());
+      loaded = true;
+    } catch (Exception e) {
+      throw new IllegalStateException("failed to load native library " + resource, e);
     }
+  }
 
-    private static String libName() {
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        if (os.contains("win")) return "qpair_native.dll";
-        if (os.contains("mac") || os.contains("darwin")) return "libqpair_native.dylib";
-        return "libqpair_native.so";
-    }
+  private static String libFileName() {
+    String p = platform();
+    if (p.startsWith("windows")) return "qpair_native.dll";
+    if (p.startsWith("macos")) return "libqpair_native.dylib";
+    return "libqpair_native.so";
+  }
 
-    /** Human-readable status, never includes the Supabase URL or key. */
-    public static String check() {
-        ensureLoaded();
-        return version() + " platform=" + platform() + " supabaseConfigured=" + isConfigured();
-    }
+  /** True when a Supabase link was baked into this native build. */
+  public static boolean check() {
+    ensureLoaded();
+    return nativeCheck();
+  }
 
-    /** True when a Supabase URL + anon key were baked in at build time. */
-    public static native boolean isConfigured();
+  public static String version() {
+    ensureLoaded();
+    return nativeVersion();
+  }
 
-    public static native String version();
+  /**
+   * Fetches and unwraps the payload key. Returns the 32-byte payload key
+   * (server share XOR pack-time native share) or {@code null}; see
+   * {@link #lastError()} for the reason. The license and device id are
+   * consumed inside native code.
+   */
+  public static byte[] fetchKey(String appId, String license, String deviceId) {
+    ensureLoaded();
+    return nativeFetchKey(appId, license, deviceId == null ? "" : deviceId, platform());
+  }
 
-    /**
-     * Calls the Supabase RPC from native code.
-     * Returns "OK:<key_b64>" on success or "ERR:<message>" on failure.
-     */
-    public static native String fetchKeyB64(String appId, String license);
+  public static byte[] fetchKey(String appId, String license) {
+    return fetchKey(appId, license, "");
+  }
+
+  public static String lastError() {
+    ensureLoaded();
+    String e = nativeLastError();
+    return e == null ? "unknown native error" : e;
+  }
+
+  /**
+   * True when {@code pubKeyBytes} hashes to the value the packer patched
+   * into this library. Unpatched development builds accept any key.
+   */
+  public static boolean verifyConfigKey(byte[] pubKeyBytes) {
+    ensureLoaded();
+    return nativeVerifyConfigKey(pubKeyBytes);
+  }
+
+  /**
+   * Runs the native integrity VM (debugger/tracer, package and pinned
+   * certificate binding). Returns an opaque token on success, null when a
+   * check fails; see {@link #lastError()}.
+   */
+  public static String integrityToken(String packageName, String certSha256, boolean strict) {
+    ensureLoaded();
+    return nativeIntegrityToken(packageName == null ? "" : packageName,
+        certSha256 == null ? "" : certSha256, strict);
+  }
+
+  private static native boolean nativeCheck();
+  private static native String nativeVersion();
+  private static native byte[] nativeFetchKey(String appId, String license, String deviceId,
+      String platform);
+  private static native String nativeLastError();
+  private static native boolean nativeVerifyConfigKey(byte[] pubKeyBytes);
+  private static native String nativeIntegrityToken(String packageName, String certSha256,
+      boolean strict);
 }
