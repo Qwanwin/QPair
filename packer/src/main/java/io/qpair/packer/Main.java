@@ -96,7 +96,7 @@ public final class Main {
     System.out.println("  license_key  = " + license + "   (give this to the user)");
     System.out.println("  key_b64      = " + serverShareB64 + "   (server share, keep private)");
     System.out.println("LICENSE_KEY=" + license);     System.out.println("KEY_B64=" + serverShareB64);     System.out.println("The payload key is split with the native library; neither "
-        + "share alone can decrypt the app.");
+        System.out.println("The payload key is split; neither share alone can decrypt.");
   }
 
   private static String packJar(Path input, Path output, String appId, String mainClass,
