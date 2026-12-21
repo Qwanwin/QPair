@@ -171,7 +171,7 @@ std::string fetch(const std::string& appId, const std::string& license) {
     }
     std::string endpoint = url + rpc;
     std::string body = "{\"p_app_id\":\"" + jsonEscape(appId)
-        + "\",\"p_license\":\"" + jsonEscape(license) + "\"}";
+        + "\",\"p_license_key\":\"" + jsonEscape(license) + "\"}";
     std::string headerApiKey = "apikey: " + anon;
     std::string headerAuth = "Authorization: Bearer " + anon;
 
