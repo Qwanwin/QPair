@@ -31,8 +31,8 @@ wait_for_log() {
     sleep 1
   done
   echo "timed out waiting for log: $pattern" >&2
-  adb logcat -d | grep -iE 'qpair|AndroidRuntime' | tail -60 >&2 || true
-  dump_ui >&2 || true
+  adb logcat -d | grep -E 'QPAIR|QPair|AndroidRuntime|FATAL' | tail -60 >&2 || true
+  cat build/mock-emulator.log >&2 || true; dump_ui >&2 || true
   return 1
 }
 
@@ -48,7 +48,7 @@ if dump_ui | grep -q 'QPAIR_SAMPLE_OK'; then
   echo "FAIL: original app ran before activation" >&2; exit 1
 fi
 dump_ui | grep -q 'License required' \
-  || { echo "FAIL: license activity not shown" >&2; dump_ui >&2; adb logcat -d | grep -iE 'qpair|AndroidRuntime' | tail -80 >&2 || true; exit 1; }
+  || { echo "FAIL: license activity not shown" >&2; dump_ui >&2; adb logcat -d | grep -E 'QPAIR|QPair|AndroidRuntime|FATAL' | tail -80 >&2 || true; exit 1; }
 echo "license gate OK"
 
 echo "== wrong license must not activate =="
@@ -71,7 +71,7 @@ wait_for_log 'QPAIR_SAMPLE_PROVIDER_OK'
 wait_for_log 'QPAIR_SAMPLE_OK'
 sleep 2
 dump_ui | grep -q 'QPAIR_SAMPLE_OK' \
-  || { echo "FAIL: sample UI not visible after activation" >&2; dump_ui >&2; adb logcat -d | grep -iE 'qpair|AndroidRuntime' | tail -80 >&2 || true; exit 1; }
+  || { echo "FAIL: sample UI not visible after activation" >&2; dump_ui >&2; adb logcat -d | grep -E 'QPAIR|QPair|AndroidRuntime|FATAL' | tail -80 >&2 || true; exit 1; }
 curl -fsS http://127.0.0.1:8765/health
 echo
 
