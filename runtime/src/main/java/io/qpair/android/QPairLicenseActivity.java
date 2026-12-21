@@ -5,84 +5,71 @@ import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * PairIP-style license activity, inserted into the packed manifest
- * ({@code exported=false}). The license is stored AES-GCM encrypted via
- * AndroidKeyStore and verified by the native layer on the next process
- * start; it is never baked into the APK/APKS, so a leaked APK alone
- * cannot activate.
- *
- * <p>For automated VM/emulator tests only, a debuggable build also accepts
- * {@code --es qpair_license <key>} on the launch intent. Release builds
- * ignore that extra (checked against FLAG_DEBUGGABLE).
- *
- * <p>No lambdas here: the stub is compiled with javac -bootclasspath
- * android.jar, whose stubs lack LambdaMetafactory.
+ * License gate shown when the payload cannot be unlocked yet (no license,
+ * rejected license, network failure, integrity failure). Entering a license
+ * stores it KeyStore-encrypted and restarts the process, so the full
+ * PairIP-style stub flow runs again from {@code attachBaseContext}.
  */
 public final class QPairLicenseActivity extends Activity {
+  public static final String EXTRA_ERROR = "io.qpair.ERROR";
+  /** Test hook: only honored when the app is debuggable (emulator VM test). */
+  public static final String EXTRA_TEST_LICENSE = "qpair_license";
 
-  @Override
-  protected void onCreate(Bundle savedInstanceState) {
-    super.onCreate(savedInstanceState);
-    String error = getIntent() == null ? null : getIntent().getStringExtra("qpair_error");
-    boolean debuggable = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
-    if (debuggable && getIntent() != null) {
-      String testLicense = getIntent().getStringExtra("qpair_license");
+  @Override protected void onCreate(Bundle saved) {
+    super.onCreate(saved);
+    if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        && getIntent() != null && getIntent().hasExtra(EXTRA_TEST_LICENSE)) {
+      String testLicense = getIntent().getStringExtra(EXTRA_TEST_LICENSE);
       if (testLicense != null && !testLicense.trim().isEmpty()) {
-        QPairStore.put(this, "license", testLicense.trim());
+        QPairApplication.storeLicense(this, testLicense.trim());
         restartApp();
         return;
       }
     }
-    int pad = (int) (24 * getResources().getDisplayMetrics().density);
+    String error = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_ERROR);
     LinearLayout root = new LinearLayout(this);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setGravity(Gravity.CENTER);
+    int pad = (int) (24 * getResources().getDisplayMetrics().density);
     root.setPadding(pad, pad, pad, pad);
     TextView title = new TextView(this);
     title.setText("License required");
-    title.setTextSize(22);
-    title.setGravity(Gravity.CENTER);
+    title.setTextSize(22f);
     root.addView(title);
     TextView message = new TextView(this);
-    message.setGravity(Gravity.CENTER);
     message.setText(error == null || error.isEmpty()
-        ? "This app is protected by QPair. Enter your license key to activate it on this device."
+        ? "Enter your license key to activate this app on this device."
         : error);
     root.addView(message);
-    final EditText input = new EditText(this);
+    EditText input = new EditText(this);
     input.setHint("License key");
     input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-    input.setSingleLine(true);
     root.addView(input);
     Button activate = new Button(this);
     activate.setText("Activate");
-    activate.setOnClickListener(new View.OnClickListener() {
-      public void onClick(View v) {
-        String license = input.getText().toString().trim();
-        if (license.isEmpty()) {
-          input.setError("Enter a license key");
-          return;
-        }
-        QPairStore.put(QPairLicenseActivity.this, "license", license);
-        restartApp();
+    activate.setOnClickListener(v -> {
+      String license = input.getText().toString().trim();
+      if (license.isEmpty()) {
+        input.setError("License key required");
+        return;
       }
+      QPairApplication.storeLicense(this, license);
+      restartApp();
     });
     root.addView(activate);
     Button retry = new Button(this);
     retry.setText("Retry");
-    retry.setOnClickListener(new View.OnClickListener() {
-      public void onClick(View v) { restartApp(); }
-    });
+    retry.setOnClickListener(v -> restartApp());
     root.addView(retry);
     setContentView(root);
   }
@@ -93,11 +80,7 @@ public final class QPairLicenseActivity extends Activity {
     PendingIntent pending = PendingIntent.getActivity(this, 0x5150, launch,
         PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     AlarmManager alarms = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-    if (alarms != null) {
-      alarms.set(AlarmManager.RTC, System.currentTimeMillis() + 300, pending);
-    } else {
-      startActivity(launch);
-    }
+    if (alarms != null) alarms.set(AlarmManager.RTC, System.currentTimeMillis() + 300, pending);
     finishAffinity();
     System.exit(0);
   }
