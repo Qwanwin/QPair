@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- QPair Android sample. Deliberately has NO INTERNET permission and a
      custom Application + provider, so the packer rewrites are exercised.
-     usesCleartextTraffic is true ONLY so the emulator VM test can reach
-     the local mock Supabase over http://10.0.2.2; real apps use https. -->
+     debuggable + usesCleartextTraffic are true ONLY for the emulator VM
+     test (license intent hook + local mock Supabase over http://10.0.2.2);
+     real apps ship debuggable=false and use https. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.qpair.sample">
 
@@ -11,6 +12,7 @@
     <application
         android:name=".SampleApplication"
         android:label="QPair Sample"
+        android:debuggable="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="true">
 
