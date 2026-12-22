@@ -30,22 +30,22 @@ public final class KeyImportAppComponentFactory extends AppComponentFactory {
         return delegate;
     }
 
-    @Override public Application instantiateApplication(ClassLoader cl, String className) throws Exception {
+    @Override public Application instantiateApplication(ClassLoader cl, String className) throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         return super.instantiateApplication(cl, className);
     }
-    @Override public Activity instantiateActivity(ClassLoader cl, String className, Intent intent) throws Exception {
+    @Override public Activity instantiateActivity(ClassLoader cl, String className, Intent intent) throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         AppComponentFactory d = delegate();
         return d == null ? super.instantiateActivity(cl, className, intent) : d.instantiateActivity(cl, className, intent);
     }
-    @Override public Service instantiateService(ClassLoader cl, String className, Intent intent) throws Exception {
+    @Override public Service instantiateService(ClassLoader cl, String className, Intent intent) throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         AppComponentFactory d = delegate();
         return d == null ? super.instantiateService(cl, className, intent) : d.instantiateService(cl, className, intent);
     }
-    @Override public BroadcastReceiver instantiateReceiver(ClassLoader cl, String className, Intent intent) throws Exception {
+    @Override public BroadcastReceiver instantiateReceiver(ClassLoader cl, String className, Intent intent) throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         AppComponentFactory d = delegate();
         return d == null ? super.instantiateReceiver(cl, className, intent) : d.instantiateReceiver(cl, className, intent);
     }
-    @Override public ContentProvider instantiateProvider(ClassLoader cl, String className) throws Exception {
+    @Override public ContentProvider instantiateProvider(ClassLoader cl, String className) throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         AppComponentFactory d = delegate();
         return d == null ? super.instantiateProvider(cl, className) : d.instantiateProvider(cl, className);
     }

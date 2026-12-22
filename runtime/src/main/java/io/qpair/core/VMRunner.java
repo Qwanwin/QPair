@@ -67,7 +67,7 @@ public final class VMRunner {
    */
   public static String vmToken(String packageName, String certSha256, boolean strict) {
     ensureLoaded();
-    return vmToken(packageName == null ? "" : packageName,
+    return vmNativeToken(packageName == null ? "" : packageName,
         certSha256 == null ? "" : certSha256, strict);
   }
 
@@ -77,6 +77,6 @@ public final class VMRunner {
       String platform, String sig, String build);
   private static native String vmLastError();
   private static native boolean vmVerifyKey(byte[] pubKeyBytes);
-  private static native String vmToken(String packageName, String certSha256,
+  private static native String vmNativeToken(String packageName, String certSha256,
       boolean strict);
 }

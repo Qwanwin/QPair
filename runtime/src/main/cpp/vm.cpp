@@ -409,7 +409,7 @@ Java_io_qpair_core_VMRunner_vmVerifyKey(JNIEnv* env, jclass,
 }
 
 JNIEXPORT jstring JNICALL
-Java_io_qpair_core_VMRunner_vmToken(JNIEnv* env, jclass,
+Java_io_qpair_core_VMRunner_vmNativeToken(JNIEnv* env, jclass,
                                                        jstring packageName,
                                                        jstring certSha256,
                                                        jboolean strict) {
