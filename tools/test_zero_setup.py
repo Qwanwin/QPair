@@ -39,7 +39,7 @@ def registration_request():
         digest = hashlib.sha256(
             f"qpair-register-v1|{build_id}|{package}|{cert}|{build}|{timestamp}|"
             f"{nonce}|{proof}".encode()).digest()
-        if digest[0] == 0 and digest[1] >> 4 == 0:
+        if digest[0] == 0 and digest[1] == 0 and digest[2] >> 4 == 0:
             request["proof"] = proof
             return request
     raise AssertionError("proof-of-work search unexpectedly exhausted")

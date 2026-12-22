@@ -268,7 +268,7 @@ final class RegistrationClient {
           + result.packageName + "|" + result.certSha256 + "|" + result.buildHash + "|"
           + timestamp + "|" + nonce + "|" + counter).getBytes(StandardCharsets.UTF_8));
       // Must match POW_BITS=20 in supabase/functions/_shared/protocol.ts.
-            if (digest[0] == 0 && digest[1] == 0 && (digest[2] & 0xf0) == 0) return counter; return counter;
+            if (digest[0] == 0 && digest[1] == 0 && (digest[2] & 0xf0) == 0) return counter;
     }
     throw new IllegalStateException("registration proof-of-work could not be completed");
   }

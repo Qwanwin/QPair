@@ -47,7 +47,7 @@ def has_pow(build_id, package, cert, build_hash, timestamp, nonce, proof):
     preimage = (f"qpair-register-v1|{build_id}|{package}|{cert}|{build_hash}|"
                 f"{timestamp}|{nonce}|{proof}").encode()
     digest = hashlib.sha256(preimage).digest()
-    return digest[0] == 0 and digest[1] >> 4 == 0
+    return digest[0] == 0 and digest[1] == 0 and digest[2] >> 4 == 0
 
 
 def auto_register(req):
