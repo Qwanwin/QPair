@@ -41,7 +41,6 @@ jobs:
       - name: Build ARM Android (packer + APK/APKS, mock license server)
         run: |
           bash ./build.sh
-          cp "$HOME/.android/debug.keystore" dist/debug.keystore
       - name: Verify ARM-only artifacts
         run: |
           test -f build/android/lib/arm64-v8a/libqpair.so
@@ -64,7 +63,9 @@ jobs:
             dist/sample-qpair-protected.apks
             build/sample-pack.env
             dist/fake-libqpair.so
-            dist/debug.keystore
+            dist/qpair-test.jks
+            dist/sample-kill-qpair-protected.apk
+            dist/sample-kill-pack.env
           if-no-files-found: error
 
   # VM test: boot an Android emulator, install the packed sample, activate
@@ -94,7 +95,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: mkdir -p "$HOME/.android" && cp dist/debug.keystore "$HOME/.android/debug.keystore" && bash tools/emulator_test.sh
+          script: bash tools/emulator_test.sh
 
   # Release build with the real license-server link baked hidden into the native
   # libraries. Set repo secrets QPAIR_SUPABASE_URL + QPAIR_SUPABASE_ANON_KEY
