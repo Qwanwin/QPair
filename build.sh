@@ -139,8 +139,8 @@ test -f build/f-test/sample-qpair.apk
 cp build/f-test/sample-qpair.apk dist/sample-qpair-protected.apk
   {
     echo "QPAIR_MOCK_APP_ID=io.qpair.sample"
-    echo "QPAIR_MOCK_LICENSE=$(sed -n 's/.*license_key  = //p' build/sample-pack.log | awk '{print $1}')"
-    echo "QPAIR_MOCK_KEY_B64=$(sed -n 's/.*key_b64      = //p' build/sample-pack.log | awk '{print $1}')"
+echo "QPAIR_MOCK_LICENSE=$(sed -n 's/^LICENSE_KEY=//p' build/sample-pack.log)"
+echo "QPAIR_MOCK_KEY_B64=$(sed -n 's/^KEY_B64=//p' build/sample-pack.log)"
   } > build/sample-pack.env
   "$BUILD_TOOLS/apksigner" verify --verbose dist/sample-qpair-protected.apk
   "$BUILD_TOOLS/aapt2" dump badging dist/sample-qpair-protected.apk | head -5
