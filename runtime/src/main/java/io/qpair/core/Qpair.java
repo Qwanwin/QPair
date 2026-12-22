@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.AssetManager;
 import android.content.pm.Signature;
 import android.content.res.Configuration;
 import android.os.Build;
@@ -22,6 +23,7 @@ import io.qpair.core.QpairState;
 import io.qpair.core.QpairGate;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Field;
@@ -32,8 +34,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -42,7 +42,7 @@ import javax.crypto.spec.GCMParameterSpec;
 /**
  * PairIP-style stub Application. The packer rewrites
  * {@code android:name} on {@code <application>} to this class, encrypts every
- * {@code classes*.dex} (base + splits) into {@code assets/qpair/qp/},
+ * {@code classes*.dex} (base + splits) into one authenticated opaque blob,
  * and renames the launcher activity to {@link QpairActivity} and
  * content providers to {@link QpairProvider}.
  *
@@ -70,6 +70,7 @@ public class Qpair extends Application {
   static volatile Application originalApplication;
   static volatile String failureMessage;
   static volatile boolean vmReady;
+  private static volatile java.util.Map<String, byte[]> protectedPayloads;
 
   @Override
   protected void attachBaseContext(Context base) {
@@ -87,12 +88,10 @@ public class Qpair extends Application {
   }
 
   static synchronized boolean retryUnlock(Context context) { if (vmReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof Qpair)) return false; try { ((Qpair) app).loadVm(app); vmReady = true; QpairProvider.initDelegates(); failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = t.getMessage() == null ? t.toString() : t.getMessage(); Log.w(TAG, "unlock failed: " + failureMessage); return false; } } private void loadVm(Context base) throws Exception {
-    byte[] vmBytes = readAsset(base, "qpair/qp.properties");
-    byte[] pubKey = QpairState.decodeBase64(
-        new String(readAsset(base, "qpair/qp.pub"), StandardCharsets.UTF_8));
-    byte[] signature = QpairState.decodeBase64(
-        new String(readAsset(base, "qpair/qp.sig"), StandardCharsets.UTF_8));
-    state = QpairState.verified(vmBytes, pubKey, signature);
+    byte[] blob = findProtectedBlob(base.getAssets());
+    QpairBootstrapResult bootstrap = QpairRunner.bootstrap(blob);
+    state = bootstrap.state;
+    protectedPayloads = bootstrap.payloads;
 
     if (!state.packageName.isEmpty() && !state.packageName.equals(base.getPackageName())) {
       throw new IllegalStateException("INTEGRITY: package name mismatch");
@@ -121,7 +120,7 @@ public class Qpair extends Application {
     }
     byte[] key = resolveKey(base, license);
     try {
-      List<File> dexFiles = decryptVm(base, key);
+      List<File> dexFiles = decryptVm(base, key, protectedPayloads);
       StringBuilder dexPath = new StringBuilder();
       for (File dex : dexFiles) {
         if (dexPath.length() > 0) dexPath.append(File.pathSeparator);
@@ -169,20 +168,28 @@ public class Qpair extends Application {
     throw new IllegalStateException(message);
   }
 
-      private void loadMethodProgram(Context base, byte[] key) throws Exception {
-        String mode = state.methodVmMode;
-        if ("none".equals(mode)) return;
-        if ("server".equals(mode)) {
-            String info = QpairRunner.lastProgramInfo();
-            if (info == null || !info.startsWith("methods=")) throw new IllegalStateException("method VM program missing from server/cache");
-            return;
-        }
-        try (InputStream in = base.getAssets().open("qpair/qp.bin")) {
-            byte[] program = QpairData.decrypt(key, in.readAllBytes(), "vm-program");
-            if (!QpairRunner.loadProgram(program)) throw new IllegalStateException("method VM program invalid");
-        }
+  private void loadMethodProgram(byte[] key,
+                                 java.util.Map<String, byte[]> payloads) throws Exception {
+    String mode = state.methodVmMode;
+    if ("none".equals(mode)) return;
+    if ("server".equals(mode)) {
+      String info = QpairRunner.lastProgramInfo();
+      if (info == null || !info.startsWith("methods=")) {
+        throw new IllegalStateException("method VM program missing from server/cache");
+      }
+      return;
     }
-private List<File> decryptVm(Context base, byte[] key) throws Exception { loadMethodProgram(base, key);
+    byte[] packed = payloads.get("m");
+    if (packed == null) throw new IllegalStateException("method VM program missing from blob");
+    byte[] program = QpairData.decrypt(key, packed, "method-program");
+    if (!QpairRunner.loadProgram(program)) {
+      throw new IllegalStateException("method VM program invalid");
+    }
+  }
+
+  private List<File> decryptVm(Context base, byte[] key,
+                               java.util.Map<String, byte[]> payloads) throws Exception {
+    loadMethodProgram(key, payloads);
     String stamp = QpairData.sha256Hex(
         (state.appId + "|" + state.vmEntries).getBytes(StandardCharsets.UTF_8))
         .substring(0, 16);
@@ -190,19 +197,12 @@ private List<File> decryptVm(Context base, byte[] key) throws Exception { loadMe
     if (!dir.exists() && !dir.mkdirs()) {
       throw new IllegalStateException("cannot create code cache " + dir);
     }
-    List<String> apkPaths = new ArrayList<>();
-    apkPaths.add(base.getApplicationInfo().sourceDir);
-    String[] splits = base.getApplicationInfo().splitSourceDirs;
-    if (splits != null) {
-      for (String split : splits) apkPaths.add(split);
-    }
     List<File> out = new ArrayList<>();
     int index = 0;
     for (String entry : state.vmEntries) {
-      // entry = assets/qpair/qp/<name>.bin ; AAD is the entry path.
-      byte[] packed = readFromApks(apkPaths, entry);
+      byte[] packed = payloads.get(entry);
       if (packed == null) {
-        throw new IllegalStateException("vm entry missing: " + entry);
+        throw new IllegalStateException("vm entry missing from protected blob: " + entry);
       }
       File dex = new File(dir, "vm" + index + ".dex");
       byte[] plain = QpairData.decrypt(key, packed, entry);
@@ -226,18 +226,54 @@ private List<File> decryptVm(Context base, byte[] key) throws Exception { loadMe
     return out;
   }
 
-  private static byte[] readFromApks(List<String> apkPaths, String entry) throws Exception {
-    for (String apk : apkPaths) {
-      try (ZipFile zip = new ZipFile(apk)) {
-        ZipEntry e = zip.getEntry(entry);
-        if (e != null) {
-          try (InputStream in = zip.getInputStream(e)) {
-            return readAll(in);
+  private static byte[] findProtectedBlob(AssetManager assets) throws Exception {
+    List<byte[]> found = new ArrayList<>();
+    collectProtectedBlobs(assets, "", 0, found);
+    if (found.size() != 1) {
+      throw new IllegalStateException("INTEGRITY: expected exactly one protected asset blob");
+    }
+    return found.get(0);
+  }
+
+  private static void collectProtectedBlobs(AssetManager assets, String directory,
+                                           int depth, List<byte[]> found) throws Exception {
+    if (depth > 16) throw new IllegalStateException("INTEGRITY: asset nesting limit exceeded");
+    for (String child : assets.list(directory)) {
+      String path = directory.isEmpty() ? child : directory + "/" + child;
+      String[] children = assets.list(path);
+      if (children.length != 0) {
+        collectProtectedBlobs(assets, path, depth + 1, found);
+        continue;
+      }
+      try (InputStream in = assets.open(path)) {
+        byte[] prefix = new byte[4];
+        int offset = 0;
+        while (offset < prefix.length) {
+          int read = in.read(prefix, offset, prefix.length - offset);
+          if (read < 0) break;
+          offset += read;
+        }
+        if (offset != prefix.length || !QpairBlob.hasMagic(prefix)) continue;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        bytes.write(prefix);
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+          if (bytes.size() + read > 536_870_912) {
+            throw new IllegalStateException("INTEGRITY: protected asset is too large");
           }
+          bytes.write(buffer, 0, read);
+        }
+        found.add(bytes.toByteArray());
+        if (found.size() > 1) {
+          throw new IllegalStateException("INTEGRITY: multiple protected asset blobs");
+        }
+      } catch (FileNotFoundException directoryEntry) {
+        if (assets.list(path).length != 0) {
+          throw directoryEntry;
         }
       }
     }
-    return null;
   }
 
   private void installClassLoader(ClassLoader loader) throws Exception {
@@ -388,12 +424,6 @@ private List<File> decryptVm(Context base, byte[] key) throws Exception { loadMe
       return installer;
     } catch (Exception e) {
       return null;
-    }
-  }
-
-  static byte[] readAsset(Context context, String path) throws Exception {
-    try (InputStream in = context.getAssets().open(path)) {
-      return readAll(in);
     }
   }
 

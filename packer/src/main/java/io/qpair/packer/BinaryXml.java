@@ -352,6 +352,7 @@ final class BinaryXml {
     int applicationIndex = -1;
     int manifestIndex = -1;
     boolean hasInternet = false;
+    List<Node> duplicateInternetPermissions = new ArrayList<>();
     boolean hasQpairGateActivity2 = false;
     for (int i = 0; i < nodes.size(); i++) {
       Node n = nodes.get(i);
@@ -367,7 +368,12 @@ final class BinaryXml {
         case "uses-permission":
         case "uses-permission-sdk-23":
           if ("android.permission.INTERNET".equals(n.androidAttr("name"))) {
-            hasInternet = true;
+            if (hasInternet) {
+              int end = findEndElement(i, n.name);
+              duplicateInternetPermissions.addAll(nodes.subList(i, end + 1));
+            } else {
+              hasInternet = true;
+            }
           }
           break;
         case "activity":
@@ -381,6 +387,15 @@ final class BinaryXml {
     }
     if (application == null) {
       throw new IllegalArgumentException("manifest has no <application> element");
+    }
+    nodes.removeAll(duplicateInternetPermissions);
+    manifestIndex = -1;
+    applicationIndex = -1;
+    for (int i = 0; i < nodes.size(); i++) {
+      Node n = nodes.get(i);
+      if (n.type != TYPE_START_ELEMENT) continue;
+      if ("manifest".equals(n.name)) manifestIndex = i;
+      if (n == application) applicationIndex = i;
     }
     if (STUB_APPLICATION.equals(r.originalApplication) || hasQpairGateActivity2) {
       throw new IllegalArgumentException("APK is already QPair-packed");

@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Full build against a local mock license server: ARM Android only
-  # (arm64-v8a + armeabi-v7a), sample APK + APKS pack and verify.
+  # Full test build against a local mock registration/license service. The
+  # emulator job repacks and registers raw inputs in its own job.
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -56,16 +56,11 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v5
         with:
-          name: qpair-dist
+          name: qpair-test-inputs
           path: |
             dist/qpair.jar
-            dist/sample-qpair-protected.apk
-            dist/sample-qpair-protected.apks
-            build/sample-pack.env
-            dist/fake-libqpair.so
-            dist/qpair-test.jks
-            dist/sample-kill-qpair-protected.apk
-            dist/sample-kill-pack.env
+            build/sample.apk
+            build/sample_kill.apk
           if-no-files-found: error
 
   # VM test: boot an Android emulator, install the packed sample, activate
@@ -80,7 +75,7 @@ jobs:
       - name: Download packed sample
         uses: actions/download-artifact@v5
         with:
-          name: qpair-dist
+          name: qpair-test-inputs
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -97,10 +92,8 @@ jobs:
           disable-animations: true
           script: bash tools/emulator_test.sh
 
-  # Release build with the real license-server link baked hidden into the native
-  # libraries. Set repo secrets QPAIR_SUPABASE_URL + QPAIR_SUPABASE_ANON_KEY
-  # and re-run (Actions > build > Run workflow) to refresh the artifact.
-  # Without the secrets this job is a no-op notice, not a failure.
+  # Compile and verify the release tool/runtime without mock registration or a
+  # mock-registered sample artifact.
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -108,6 +101,7 @@ jobs:
       QPAIR_SUPABASE_URL: ${{ secrets.QPAIR_SUPABASE_URL }}
       QPAIR_SUPABASE_ANON_KEY: ${{ secrets.QPAIR_SUPABASE_ANON_KEY }}
       QPAIR_REQUIRE_ANDROID: "1"
+      QPAIR_COMPILE_ONLY: "1"
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK 21
@@ -115,22 +109,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Build with real license-server link (if secrets are set)
-        run: |
-          if [ -z "$QPAIR_SUPABASE_URL" ] || [ -z "$QPAIR_SUPABASE_ANON_KEY" ]; then
-            echo "::notice::QPAIR_SUPABASE_URL / QPAIR_SUPABASE_ANON_KEY secrets not set; skipping release build"
-            mkdir -p dist
-            echo "secrets not set" > dist/README.txt
-            exit 0
-          fi
-          bash ./build.sh
+      - name: Build and verify release packer/runtime
+        run: bash ./build.sh
       - name: Upload release artifacts
         uses: actions/upload-artifact@v5
         with:
           name: qpair-release
           path: |
             dist/qpair.jar
-            dist/sample-qpair-protected.apk
-            dist/sample-qpair-protected.apks
-            dist/README.txt
-          if-no-files-found: ignore
+          if-no-files-found: error

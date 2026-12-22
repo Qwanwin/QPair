@@ -29,11 +29,16 @@ final class Signing {
         this.certSha256 = QpairData.sha256Hex(certificates.get(0).getEncoded());
     }
 
-    static Signing resolve(AndroidPacker.Options opts) throws Exception {
-        if (opts.noSign) return null;
+    static Signing resolve(AndroidPacker.Options opts, AndroidPacker.Result result)
+            throws Exception {
+        if (opts.noSign) {
+            result.keystoreStatus = "not used (unsigned output)";
+            return null;
+        }
         if (opts.keystore != null) {
             String storePass = System.getenv("QPAIR_KS_PASS");
             if (!Files.exists(opts.keystore)) {
+                result.keystoreStatus = "created";
                 boolean generated = storePass == null || storePass.isBlank();
                 if (generated) storePass = generatePassword();
                 String alias = opts.keyAlias == null ? "qpair" : opts.keyAlias;
@@ -41,8 +46,11 @@ final class Signing {
                 if (generated) writePrivateProps(opts.keystore.toAbsolutePath().resolveSibling("keystore.properties"), storePass, alias, opts.keystore.getFileName().toString());
                 System.out.println("[qpair] created signing keystore " + opts.keystore.toAbsolutePath() + " (alias " + alias + "). Back it up together with keystore.properties: replacing the keystore changes the app signature.");
             } else if (storePass == null || storePass.isBlank()) {
+                result.keystoreStatus = "reused";
                 storePass = readPropsPassword(opts.keystore.toAbsolutePath().resolveSibling("keystore.properties"));
                 if (storePass == null) throw new IOException("set QPAIR_KS_PASS for --keystore or restore keystore.properties next to it");
+            } else {
+                result.keystoreStatus = "reused";
             }
             String keyPass = System.getenv("QPAIR_KEY_PASS");
             return load(opts.keystore, opts.keyAlias, storePass, keyPass == null ? storePass : keyPass, false);
@@ -52,6 +60,7 @@ final class Signing {
         String envPass = System.getenv("QPAIR_KS_PASS");
         String pass = envPass;
         if (!Files.exists(ks)) {
+            result.keystoreStatus = "created";
             boolean generated = pass == null || pass.isBlank();
             if (generated) pass = generatePassword();
             String alias = opts.keyAlias == null ? "qpair" : opts.keyAlias;
@@ -59,8 +68,11 @@ final class Signing {
             if (generated) writePrivateProps(props, pass, alias, "qpair.jks");
             System.out.println("[qpair] created signing keystore " + ks + " (alias " + alias + "). Back up qpair.jks together with keystore.properties: replacing the keystore changes the app signature.");
         } else if (pass == null || pass.isBlank()) {
+            result.keystoreStatus = "reused";
             pass = readPropsPassword(props);
             if (pass == null) throw new IOException("qpair.jks exists but its password was not found; set QPAIR_KS_PASS or restore keystore.properties next to qpair.jks");
+        } else {
+            result.keystoreStatus = "reused";
         }
         String keyPass = System.getenv("QPAIR_KEY_PASS");
         return load(ks, opts.keyAlias, pass, keyPass == null ? pass : keyPass, false);

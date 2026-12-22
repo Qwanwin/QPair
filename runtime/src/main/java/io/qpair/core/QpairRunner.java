@@ -60,6 +60,16 @@ public final class QpairRunner {
     return vmVerifyKey(pubKeyBytes);
   }
 
+  /** Opens the protected container only after the native-pinned key gate passes. */
+  public static QpairBootstrapResult bootstrap(byte[] blob) {
+    ensureLoaded();
+    QpairBootstrapResult result = vmBootstrap(blob);
+    if (result == null) {
+      throw new IllegalStateException("protected bootstrap failed: " + lastError());
+    }
+    return result;
+  }
+
   /**
    * Runs the native integrity VM (debugger/tracer, package and pinned
    * certificate binding). Returns an opaque token on success, null when a
@@ -77,6 +87,7 @@ public final class QpairRunner {
       String platform, String sig, String build);
   private static native String vmLastError();
   private static native boolean vmVerifyKey(byte[] pubKeyBytes);
+  private static native QpairBootstrapResult vmBootstrap(byte[] blob);
   private static native String vmNativeToken(String packageName, String certSha256,
       boolean strict);
 }

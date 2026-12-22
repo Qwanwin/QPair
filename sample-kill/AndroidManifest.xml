@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- QPair Android sample. Deliberately has NO INTERNET permission and a
-     custom Application + provider, so the packer rewrites are exercised.
+<!-- QPair Android sample with duplicate INTERNET declarations to verify
+     that the packer preserves exactly one, plus a custom Application and
+     provider so the manifest rewrites are exercised.
      debuggable + usesCleartextTraffic are true ONLY for the emulator VM
      test (license intent hook + local mock Supabase over http://10.0.2.2);
      real apps ship debuggable=false and use https. -->
@@ -8,6 +9,8 @@
     package="io.qpair.sample">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name="bin.mt.signature.KillerApplication"
