@@ -22,10 +22,13 @@ import java.util.Map;
  */
 final class BinaryXml {
   static final String ANDROID_NS = "http://schemas.android.com/apk/res/android";
-  static final String STUB_APPLICATION = "io.qpair.android.QPairApplication";
-  static final String STARTUP_ACTIVITY = "io.qpair.android.QPairStartupActivity";
-  static final String LICENSE_ACTIVITY = "io.qpair.android.QPairLicenseActivity";
-  static final String PROVIDER_PROXY = "io.qpair.android.QPairProviderProxy";
+  static final String STUB_APPLICATION = "io.qpair.core.KeyImportApplication";
+  static final String STARTUP_ACTIVITY = "io.qpair.core.StartupActivity";
+  static final String LICENSE_ACTIVITY = "io.qpair.core.LicenseActivity";
+  static final String PROVIDER_PROXY = "io.qpair.core.KeyImportReplacementProvider";
+    static final String KEY_IMPORT_ACTIVITY = "io.qpair.core.KeyImportActivity";
+    static final String KEY_IMPORT_SERVICE = "io.qpair.core.KeyImportService";
+    static final String APP_COMPONENT_FACTORY = "io.qpair.core.KeyImportAppComponentFactory";
 
   private static final int TYPE_STRING_POOL = 0x0001;
   private static final int TYPE_RESOURCE_MAP = 0x0180;
@@ -43,7 +46,10 @@ final class BinaryXml {
       "name", 0x01010003,
       "exported", 0x01010010,
       "authorities", 0x01010018,
-      "targetActivity", 0x01010202);
+      "targetActivity", 0x01010202,
+            "appComponentFactory", 0x0101057a,
+            "initOrder", 0x0101001a,
+            "process", 0x01010011);
 
   static final class Result {
     byte[] bytes;
@@ -51,6 +57,7 @@ final class BinaryXml {
     String splitName = "";
     String originalApplication = "";
     String originalLauncher = "";
+        String originalAppComponentFactory = "";
     int minSdk = 0;
     boolean debuggable;
     final List<String> providers = new ArrayList<>(); // authority|class
@@ -74,7 +81,14 @@ final class BinaryXml {
       return a;
     }
 
-    static Attr bool(String ns, String name, boolean value) {
+    static Attr integer(String ns, String name, int value) {
+            Attr a = new Attr(ns, name);
+            a.dataType = DATA_INT;
+            a.data = value;
+            a.raw = null;
+            return a;
+        }
+        static Attr bool(String ns, String name, boolean value) {
       Attr a = new Attr(ns, name);
       a.dataType = DATA_BOOLEAN;
       a.data = value ? 0xffffffff : 0;
@@ -306,6 +320,8 @@ final class BinaryXml {
         case "application": {
           String app = n.androidAttr("name");
           r.originalApplication = app == null ? "" : expandClass(r.packageName, app);
+                String factory = n.androidAttr("appComponentFactory");
+                r.originalAppComponentFactory = factory == null ? "" : expandClass(r.packageName, factory);
           Attr debuggable = n.attr(ANDROID_NS, "debuggable");
           r.debuggable = debuggable != null && debuggable.data != 0;
           break;
@@ -372,6 +388,7 @@ final class BinaryXml {
 
     // Stub Application (insert android:name when the app used the default).
     setAndroidStringAttr(application, "name", STUB_APPLICATION);
+        setAndroidStringAttr(application, "appComponentFactory", APP_COMPONENT_FACTORY);
 
     // Providers -> proxy (they run before Application.onCreate).
     for (Node n : nodes) {
@@ -395,19 +412,25 @@ final class BinaryXml {
     // inserted just before </application>.
     int insertAt = findEndElement(applicationIndex, "application");
     List<Node> inserted = new ArrayList<>();
-    inserted.add(startElement("activity",
+        inserted.add(startElement("activity",
         Attr.string(ANDROID_NS, "name", LICENSE_ACTIVITY),
         Attr.bool(ANDROID_NS, "exported", false)));
-    inserted.add(endElement("activity"));
+        inserted.add(endElement("activity"));
     if (startupInserted || launcherFilterNodes != null) {
       inserted.add(startElement("activity",
           Attr.string(ANDROID_NS, "name", STARTUP_ACTIVITY),
           Attr.bool(ANDROID_NS, "exported", true))); if (launcherFilterNodes != null) inserted.addAll(launcherFilterNodes);
-      inserted.add(endElement("activity"));
+        inserted.add(endElement("activity"));
     }
-    nodes.addAll(insertAt, inserted);
+            inserted.add(startElement("activity", Attr.string(ANDROID_NS, "name", KEY_IMPORT_ACTIVITY), Attr.bool(ANDROID_NS, "exported", false)));
+        inserted.add(endElement("activity"));
+        inserted.add(startElement("service", Attr.string(ANDROID_NS, "name", KEY_IMPORT_SERVICE), Attr.bool(ANDROID_NS, "exported", false)));
+        inserted.add(endElement("service"));
+        inserted.add(startElement("provider", Attr.string(ANDROID_NS, "name", PROVIDER_PROXY), Attr.bool(ANDROID_NS, "exported", false), Attr.string(ANDROID_NS, "authorities", r.packageName + ".io.qpair.core.KeyImportReplacementProvider"), Attr.integer(ANDROID_NS, "initOrder", Integer.MAX_VALUE)));
+        inserted.add(endElement("provider"));
+        nodes.addAll(insertAt, inserted);
 
-    // INTERNET permission for the Supabase license check.
+    // INTERNET permission for the License license check.
     if (!hasInternet && manifestIndex >= 0) {
       List<Node> permission = new ArrayList<>();
       permission.add(startElement("uses-permission",

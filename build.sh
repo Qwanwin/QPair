@@ -2,28 +2,44 @@
 # QPair build - ARM Android only (arm64-v8a + armeabi-v7a). No Linux desktop target.
 # Requires: JDK 17+, Android SDK + NDK, python3.
 # Usage: ANDROID_HOME=/path/to/sdk ./build.sh
-# Outputs: dist/qpair.jar (Android packer tool), dist/android/lib/<arm-abi>/libqpair_native.so,
-#          dist/sample-android.apk, dist/sample-qpair.apk (packed).
+# Outputs: dist/qpair.jar (Android packer tool), build/android/lib/<arm-abi>/libqpair.so,
+#          dist/sample-qpair-protected.apk/.apks (protected only; raw sample stays in build/).
 set -euo pipefail
 cd "$(dirname "$0")"
+export QPAIR_LICENSE_URL="${QPAIR_LICENSE_URL:-${QPAIR_SUPABASE_URL:-}}"
+export QPAIR_LICENSE_ANON_KEY="${QPAIR_LICENSE_ANON_KEY:-${QPAIR_SUPABASE_ANON_KEY:-}}"
+export QPAIR_ANDROID_LICENSE_URL="${QPAIR_ANDROID_LICENSE_URL:-${QPAIR_ANDROID_SUPABASE_URL:-}}"
+export QPAIR_ANDROID_LICENSE_ANON_KEY="${QPAIR_ANDROID_LICENSE_ANON_KEY:-${QPAIR_ANDROID_SUPABASE_ANON_KEY:-}}"
 
 JAVA_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
 rm -rf build dist
-mkdir -p build/classes build/android-classes dist/android/lib
+mkdir -p build/classes build/android-classes build/android/lib
 
-# ---------- native config (Android origin) ----------
-if [ -n "${QPAIR_ANDROID_SUPABASE_URL:-}" ]; then
-  QPAIR_SUPABASE_URL="$QPAIR_ANDROID_SUPABASE_URL" python3 tools/gen_native_config.py build/generated/android/qpair_config.h
+# ---------- native state (Android origin) ----------
+if [ -n "${QPAIR_ANDROID_LICENSE_URL:-}" ]; then
+  QPAIR_LICENSE_URL="$QPAIR_ANDROID_LICENSE_URL" python3 tools/gen_vm_header.py build/generated/android/vm_header.h
 else
-  python3 tools/gen_native_config.py build/generated/android/qpair_config.h
+  python3 tools/gen_vm_header.py build/generated/android/vm_header.h
 fi
 
 # ---------- Packer (build-host tool; Android ARM target only) ----------
+APKSIG_VERSION=8.7.3
+APKSIG_SHA256=c070ed1394629d74641aa0906f60b2ffa1ee77e6366a1f93437f59717b1aeb89
+APKSIG_JAR=build/deps/apksig-$APKSIG_VERSION.jar
+mkdir -p build/deps dist
+if [ ! -f "$APKSIG_JAR" ]; then curl -fsSL -o "$APKSIG_JAR" "https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/$APKSIG_VERSION/apksig-$APKSIG_VERSION.jar"; fi
+echo "$APKSIG_SHA256  $APKSIG_JAR" | sha256sum -c -
 find packer/src/main/java -name '*.java' > build/sources.txt
-echo runtime/src/main/java/io/qpair/core/Crypto.java >> build/sources.txt
-javac --release 17 -d build/classes @build/sources.txt
+echo runtime/src/main/java/io/qpair/core/VmDecryptor.java >> build/sources.txt
+javac --release 17 -cp "$APKSIG_JAR" -d build/classes @build/sources.txt
+mkdir -p build/jar-classes/META-INF/licenses
+cp -r build/classes/. build/jar-classes/
+(cd build/jar-classes && jar xf ../../$APKSIG_JAR)
+rm -rf build/jar-classes/META-INF/MANIFEST.MF
+mv build/jar-classes/LICENSE build/jar-classes/META-INF/licenses/apksig-LICENSE 2>/dev/null || true
+mv build/jar-classes/NOTICE build/jar-classes/META-INF/licenses/apksig-NOTICE 2>/dev/null || true
 printf 'Main-Class: io.qpair.packer.Main\n' > build/manifest.mf
-jar cfm dist/qpair.jar build/manifest.mf -C build/classes .
+jar cfm dist/qpair.jar build/manifest.mf -C build/jar-classes .
 echo '[ok] dist/qpair.jar (Android packer)'
 
 # ---------- Android ----------
@@ -54,7 +70,7 @@ else
 
   # Stub dex: core + android shell (ARM Android only).
   mkdir -p build/android-classes build/android-dex
-  find runtime/src/main/java/io/qpair/core runtime/src/main/java/io/qpair/android \
+  find runtime/src/main/java/io/qpair/core \
       -name '*.java' \
       > build/android-sources.txt
   javac -encoding UTF-8 --release 11 -classpath "$ANDROID_JAR" \
@@ -62,7 +78,7 @@ else
   "$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" \
     --output build/android-dex \
     $(find build/android-classes -name '*.class')
-  cp build/android-dex/classes.dex dist/android/classes.dex
+  cp build/android-dex/classes.dex build/android/classes.dex
 
   # Native libraries per ARM ABI (arm64-v8a + armeabi-v7a only) (static libc++: no extra .so in the APK).
   NDK_BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -70,11 +86,11 @@ else
   for spec in "arm64-v8a:aarch64-linux-android26" \
               "armeabi-v7a:armv7a-linux-androideabi26"; do
     ABI="${spec%%:*}"; TARGET="${spec##*:}"
-    mkdir -p "dist/android/lib/$ABI"
+    mkdir -p "build/android/lib/$ABI"
     "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -fvisibility=hidden \
       -static-libstdc++ -s -Ibuild/generated/android \
-      runtime/src/main/cpp/qpair_native.cpp \
-      -o "dist/android/lib/$ABI/libqpair_native.so"
+      runtime/src/main/cpp/vm.cpp \
+      -o "build/android/lib/$ABI/libqpair.so"
     echo "native $ABI built"
   done
 
@@ -106,19 +122,28 @@ PY
   "$BUILD_TOOLS/zipalign" -p -f 4 build/sample-unsigned.apk build/sample-aligned.apk
   "$BUILD_TOOLS/apksigner" sign --ks "$DEBUG_KS" --ks-key-alias androiddebugkey \
     --ks-pass pass:android --key-pass pass:android \
-    --out dist/sample.apk build/sample-aligned.apk
+    --out build/sample.apk build/sample-aligned.apk
 
-  # Pack the sample APK; capture license/share for the emulator VM test.
-  ANDROID_HOME="$SDK" java -jar dist/qpair.jar \
-    --input dist/sample.apk --output dist/sample-qpair.apk --debug-sign \
-    | tee build/sample-pack.log
+  # Embed stub dex + ARM native into the single final jar
+mkdir -p build/embedded/io/qpair/core build/embedded/lib
+cp build/android/classes.dex build/embedded/io/qpair/core/classes.dex
+cp -r build/android/lib/. build/embedded/lib/
+jar uf dist/qpair.jar -C build/embedded .
+echo "[ok] embedded stub dex + libqpair.so + apksig in dist/qpair.jar"
+
+# Pack the sample APK; capture license/share for the emulator VM test.
+  rm -rf build/f-test && mkdir -p build/f-test
+cp dist/qpair.jar build/sample.apk build/f-test/
+(cd build/f-test && env -u ANDROID_HOME -u ANDROID_SDK_ROOT java -jar qpair.jar -f sample.apk) | tee build/sample-pack.log
+test -f build/f-test/sample-qpair.apk
+cp build/f-test/sample-qpair.apk dist/sample-qpair-protected.apk
   {
     echo "QPAIR_MOCK_APP_ID=io.qpair.sample"
     echo "QPAIR_MOCK_LICENSE=$(sed -n 's/.*license_key  = //p' build/sample-pack.log | awk '{print $1}')"
     echo "QPAIR_MOCK_KEY_B64=$(sed -n 's/.*key_b64      = //p' build/sample-pack.log | awk '{print $1}')"
   } > build/sample-pack.env
-  "$BUILD_TOOLS/apksigner" verify --verbose dist/sample-qpair.apk
-  "$BUILD_TOOLS/aapt2" dump badging dist/sample-qpair.apk | head -5
+  "$BUILD_TOOLS/apksigner" verify --verbose dist/sample-qpair-protected.apk
+  "$BUILD_TOOLS/aapt2" dump badging dist/sample-qpair-protected.apk | head -5
 
   # APKS sample: base.apk + a config split carrying its own dex.
   cat > build/split-manifest.xml <<'XML'
@@ -137,13 +162,16 @@ import zipfile
 with zipfile.ZipFile('build/split-unsigned.apk', 'a', zipfile.ZIP_DEFLATED) as apk:
     apk.write('build/sample-android-dex/classes.dex', 'classes.dex')
 with zipfile.ZipFile('build/sample.apks', 'w', zipfile.ZIP_STORED) as bundle:
-    bundle.write('dist/sample.apk', 'base.apk')
+    bundle.write('build/sample.apk', 'base.apk')
     bundle.write('build/split-unsigned.apk', 'splits/config.en.apk')
     bundle.writestr('toc.pb', b'')
 PY
-  ANDROID_HOME="$SDK" java -jar dist/qpair.jar \
-    --input build/sample.apks --output dist/sample-qpair.apks --debug-sign \
-    | tee build/sample-apks-pack.log
+  rm -rf build/f-test-apks && mkdir -p build/f-test-apks
+cp dist/qpair.jar build/f-test-apks/
+cp build/sample.apks build/f-test-apks/app.apks
+(cd build/f-test-apks && env -u ANDROID_HOME -u ANDROID_SDK_ROOT java -jar qpair.jar -f app.apks) | tee build/sample-apks-pack.log
+test -f build/f-test-apks/app-qpair.apks
+cp build/f-test-apks/app-qpair.apks dist/sample-qpair-protected.apks
 
   # Structural verification of the packed artifacts.
   python3 - <<'PY'
@@ -153,39 +181,43 @@ def names(path):
     with zipfile.ZipFile(path) as z:
         return z.namelist(), {n: z.read(n) for n in z.namelist()}
 
-apk_names, apk = names('dist/sample-qpair.apk')
-for required in ('classes.dex', 'assets/qpair/config.properties',
-                 'assets/qpair/payload/base-classes.qdex',
-                 'lib/arm64-v8a/libqpair_native.so',
-                 'lib/armeabi-v7a/libqpair_native.so'):
+apk_names, apk = names('dist/sample-qpair-protected.apk')
+for required in ('classes.dex', 'assets/qpair/vm.properties',
+                 'assets/qpair/vm/base-classes.bin',
+                 'lib/arm64-v8a/libqpair.so',
+                 'lib/armeabi-v7a/libqpair.so'):
     assert required in apk_names, f'missing {required} in packed APK'
 manifest = apk['AndroidManifest.xml']
-for marker in ('QPairApplication', 'QPairStartupActivity',
-               'QPairLicenseActivity', 'QPairProviderProxy',
+for marker in ('KeyImportApplication', 'StartupActivity',
+               'LicenseActivity', 'KeyImportReplacementProvider', 'KeyImportActivity', 'KeyImportService', 'KeyImportAppComponentFactory', 'io.qpair.core.KeyImportReplacementProvider',
                'android.permission.INTERNET'):
     assert marker.encode('utf-16-le') in manifest, f'manifest missing {marker}'
 assert b'QPAIR_SAMPLE_OK' not in apk['classes.dex'], 'original code leaked into stub dex'
 assert b'SampleApplication' not in apk['classes.dex']
 
-apks_names, apks = names('dist/sample-qpair.apks')
+apks_names, apks = names('dist/sample-qpair-protected.apks')
 assert 'base.apk' in apks_names and 'splits/config.en.apk' in apks_names
 with zipfile.ZipFile(io.BytesIO(apks['splits/config.en.apk'])) as split:
     split_names = split.namelist()
-assert any(n.startswith('assets/qpair/payload/') and n.endswith('.qdex')
+assert any(n.startswith('assets/qpair/vm/') and n.endswith('.bin')
            for n in split_names), 'split dex was not encrypted'
 assert 'classes.dex' not in split_names, 'split still carries plaintext dex'
 print('packed APK/APKS structure OK')
 PY
 fi
 
-# The Supabase link must never appear in plaintext in any artifact.
-for secret in "${QPAIR_SUPABASE_URL:-}" "${QPAIR_ANDROID_SUPABASE_URL:-}" \
-              "${QPAIR_SUPABASE_ANON_KEY:-}"; do
+"$BUILD_TOOLS/zipalign" -c -p -v 4 dist/sample-qpair-protected.apk
+"$BUILD_TOOLS/apksigner" verify --verbose dist/sample-qpair-protected.apk
+python3 tools/verify_artifact.py dist/qpair.jar dist/sample-qpair-protected.apk dist/sample-qpair-protected.apks
+
+# The License link must never appear in plaintext in any artifact.
+for secret in "${QPAIR_LICENSE_URL:-}" "${QPAIR_ANDROID_LICENSE_URL:-}" \
+              "${QPAIR_LICENSE_ANON_KEY:-}"; do
   if [ -n "$secret" ]; then
     for artifact in dist/qpair.jar \
-        dist/sample-qpair.apk dist/sample-qpair.apks; do
+        dist/sample-qpair-protected.apk dist/sample-qpair-protected.apks; do
       if [ -f "$artifact" ] && grep -a -F -q "$secret" "$artifact"; then
-        echo "SECRET LEAK: Supabase link found in plaintext in $artifact" >&2
+        echo "SECRET LEAK: License link found in plaintext in $artifact" >&2
         exit 1
       fi
     done

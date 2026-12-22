@@ -92,22 +92,32 @@ security-definer RPC can read them.
 
 ## Pack an Android APK / APKS
 
+Termux / any desktop with Java 17+ - no Android SDK, no ANDROID_HOME, no
+external apksigner/zipalign. Stub dex, ARM native library (libqpair.so)
+and bundled apksig are inside the single qpair.jar:
+
 ```bash
-QPAIR_KS_PASS=... QPAIR_KEY_PASS=... \
-java -jar dist/qpair.jar \
-  --input app.apk --output app-qpair.apk \
-  --keystore release.jks --key-alias release
-# APKS (base + splits) works the same with --input app.apks
-# Testing only: --debug-sign signs with the Android debug key
-# Options: --strict (block debugger/root/emulator),
-#          --require-installer com.android.vending
+java -jar qpair.jar -f Via_7.3.3.apk   # -> Via_7.3.3-qpair.apk
+java -jar qpair.jar -f app.apks        # -> app-qpair.apks (all splits)
+```
+
+Output is written next to the input. Signing defaults to the debug key
+(~/.android/debug.keystore, created in pure Java if missing), so the
+simple command above already produces an installable, signed APK/APKS.
+
+Release signing / old options remain compatible:
+
+```bash
+QPAIR_KS_PASS=... QPAIR_KEY_PASS=... java -jar qpair.jar -f app.apk --keystore release.jks --key-alias release
+java -jar qpair.jar --input app.apk --output app-qpair.apk --debug-sign
+# Options: --strict, --require-installer com.android.vending, --no-sign
 ```
 
 Notes:
 
 - Sign with the **same keystore** you ship with; its certificate SHA-256 is
-  pinned in the signed config, so a re-signed APK refuses to start. Without
-  a keystore the output is unsigned and cannot be installed.
+  pinned in the signed vm state, so a re-signed APK refuses to start. Without
+  a keystore the debug key is used by default.
 - The stub requires **API 26+** (Android 8.0). `minSdk` below that warns.
 - Every `classes*.dex` in base and splits is encrypted; resources, assets
   and original native libraries are untouched. Split payloads are loaded

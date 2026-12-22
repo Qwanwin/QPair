@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 /**
- * Resolves the AES payload key for a packed app.
+ * Resolves the AES vm key for a packed app.
  *
  * <p>Android (ARM) only: the stub
  * passes the license the user entered in the license activity plus a hashed
@@ -12,30 +12,30 @@ import java.security.MessageDigest;
  *
  * <p>Failures are classified with a prefix so callers can react PairIP-style:
  * {@code LICENSE:} show the license screen, {@code NETWORK:} offer retry,
- * {@code CONFIG:} the build has no Supabase link baked in. Only network
+ * {@code CONFIG:} the build has no License link baked in. Only network
  * failures are retried (with backoff); a rejected license is final.
  */
-public final class SupabaseKeyClient {
-  private SupabaseKeyClient() {}
+public final class LicenseCheck {
+  private LicenseCheck() {}
 
   public static byte[] resolveKey(String appId, String license, String deviceId, String sig, String build) {
     if (license == null || license.trim().isEmpty()) {
       throw new IllegalStateException("LICENSE: no license key provided");
     }
-    if (!NativeSupabase.check()) {
+    if (!VMRunner.check()) {
       throw new IllegalStateException(
-          "CONFIG: no Supabase link baked into the native library; rebuild with "
-              + "QPAIR_SUPABASE_URL and QPAIR_SUPABASE_ANON_KEY set");
+          "CONFIG: no License link baked into the native library; rebuild with "
+              + "QPAIR_LICENSE_URL and QPAIR_LICENSE_ANON_KEY set");
     }
     long[] backoffMs = {0, 500, 1500};
     String lastError = "NETWORK: key fetch failed";
     for (long delay : backoffMs) {
       if (delay > 0) sleep(delay);
-      byte[] key = NativeSupabase.fetchKey(appId,license.trim(),deviceId,sig,build);
-      if (key != null && key.length == Crypto.KEY_BYTES) return key;
-      if (key != null) Crypto.wipe(key);
-      lastError = NativeSupabase.lastError();
-      if (!lastError.startsWith("NETWORK:")) break; // license/config: no retry
+      byte[] key = VMRunner.fetchKey(appId,license.trim(),deviceId,sig,build);
+      if (key != null && key.length == VmDecryptor.KEY_BYTES) return key;
+      if (key != null) VmDecryptor.wipe(key);
+      lastError = VMRunner.lastError();
+      if (!lastError.startsWith("NETWORK:")) break; // license/state: no retry
     }
     throw new IllegalStateException(lastError);
   }

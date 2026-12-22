@@ -1,6 +1,6 @@
 package io.qpair.packer;
 
-import io.qpair.core.Crypto;
+import io.qpair.core.VmDecryptor;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -31,22 +31,22 @@ import java.util.zip.ZipOutputStream;
  * Android APK / APKS packer (PairIP-style shell).
  *
  * <p>For a single APK and for every APK inside an {@code .apks} bundle
- * (base + config/feature splits) it:
+ * (base + state/feature splits) it:
  * <ul>
- *   <li>encrypts each {@code classes*.dex} with AES-256-GCM (AAD = payload
- *       entry path) into {@code assets/qpair/payload/*.qdex};</li>
+ *   <li>encrypts each {@code classes*.dex} with AES-256-GCM (AAD = vm
+ *       entry path) into {@code assets/qpair/vm/*.bin};</li>
  *   <li>puts the QPair stub dex in the base APK as {@code classes.dex};</li>
  *   <li>rewrites the binary manifest (stub Application, startup launcher,
  *       license activity, provider proxy, INTERNET permission);</li>
- *   <li>adds {@code lib/<abi>/libqpair_native.so} with the per-pack key
- *       share and config-key hash patched in, stored + page-aligned;</li>
- *   <li>strips the old signature, zipaligns and re-signs with apksigner
+ *   <li>adds {@code lib/<abi>/libqpair.so} with the per-pack key
+ *       share and state-key hash patched in, stored + page-aligned;</li>
+ *   <li>strips the old signature, zipaligns in pure Java and re-signs with bundled apksig
  *       (release keystore, or a debug keystore with {@code --debug-sign}).
- *       The signing certificate SHA-256 is pinned in the signed config, so
+ *       The signing certificate SHA-256 is pinned in the signed vm, so
  *       a re-signed APK refuses to start.</li>
  * </ul>
- * The payload key itself is never printed or stored: the packer prints the
- * <em>server share</em> to register in Supabase; the other share lives only
+ * The vm key itself is never printed or stored: the packer prints the
+ * <em>server share</em> to register in License; the other share lives only
  * in the patched native library.
  */
 final class AndroidPacker {
@@ -55,10 +55,10 @@ final class AndroidPacker {
     Path output;
     String appId;
     Path stubDex;
-    Path nativeDir; // contains <abi>/libqpair_native.so
+    Path nativeDir; // contains <abi>/libqpair.so
     Path keystore;
     String keyAlias;
-    boolean debugSign;
+    boolean debugSign; boolean noSign;
     boolean strict;
     String requiredInstaller = "";
   }
@@ -72,7 +72,7 @@ final class AndroidPacker {
 
   private static final class ApkInput {
     String nameInBundle; // null for a standalone APK
-    String label; // sanitized, used in payload entry names
+    String label; // sanitized, used in vm entry names
     List<PackSupport.Entry> entries;
     BinaryXml.Result manifestInfo;
     boolean base;
@@ -137,63 +137,63 @@ final class AndroidPacker {
           + " < 26: QPair stub requires Android 8.0+ (API 26)");
     }
 
-    // Signing identity first: its certificate hash is pinned in the config.
-    Signing signing = Signing.resolve(o, result.warnings);
+    // Signing identity first: its certificate hash is pinned in the state.
+    Signing signing = Signing.resolve(o);
     result.signed = signing != null;
 
-    // Keys: payload = serverShare XOR nativeShare.
-    byte[] payloadKey = Crypto.newKey();
-    byte[] nativeShare = Crypto.newKey();
+    // Keys: vm = serverShare XOR nativeShare.
+    byte[] vmKey = VmDecryptor.newKey();
+    byte[] nativeShare = VmDecryptor.newKey();
     byte[] serverShare = new byte[32];
-    for (int i = 0; i < 32; i++) serverShare[i] = (byte) (payloadKey[i] ^ nativeShare[i]);
+    for (int i = 0; i < 32; i++) serverShare[i] = (byte) (vmKey[i] ^ nativeShare[i]);
     result.serverShareB64 = Base64.getEncoder().encodeToString(serverShare);
 
-    KeyPair configKeys = generateConfigKeys();
+    KeyPair vmKeys = generateVmKeys();
     byte[] pubHash = MessageDigest.getInstance("SHA-256")
-        .digest(configKeys.getPublic().getEncoded());
+        .digest(vmKeys.getPublic().getEncoded());
 
-    // Payload entry names across base + splits.
-    Map<ApkInput, List<String[]>> payloadByApk = new LinkedHashMap<>();
-    List<String> allPayloadEntries = new ArrayList<>();
+    // Vm entry names across base + splits.
+    Map<ApkInput, List<String[]>> vmByApk = new LinkedHashMap<>();
+    List<String> allVmEntries = new ArrayList<>();
     for (ApkInput apk : apksList) {
       List<String[]> list = new ArrayList<>();
       for (PackSupport.Entry e : apk.entries) {
         if (isDex(e.name)) {
-          String payloadName = "assets/qpair/payload/" + apk.label + "-"
-              + e.name.replace(".dex", ".qdex");
-          list.add(new String[] {e.name, payloadName});
-          allPayloadEntries.add(payloadName);
+          String vmName = "assets/qpair/vm/" + apk.label + "-"
+              + e.name.replace(".dex", ".bin");
+          list.add(new String[] {e.name, vmName});
+          allVmEntries.add(vmName);
         }
       }
-      payloadByApk.put(apk, list);
+      vmByApk.put(apk, list);
     }
-    if (payloadByApk.get(base).isEmpty()) {
+    if (vmByApk.get(base).isEmpty()) {
       throw new IllegalArgumentException("base APK has no classes*.dex to protect");
     }
 
-    // Rewrite the base manifest; originals go into the signed config.
+    // Rewrite the base manifest; originals go into the signed vm.
     BinaryXml.Result rewritten = BinaryXml.rewrite(
         PackSupport.find(base.entries, "AndroidManifest.xml"));
     String appId = o.appId == null || o.appId.isEmpty()
         ? rewritten.packageName : o.appId;
-    PackSupport.ConfigBundle config = PackSupport.createConfig(
+    PackSupport.VmBundle state = PackSupport.createVm(
         appId, rewritten.packageName, rewritten.originalApplication,
-        rewritten.originalLauncher, signing == null ? "" : signing.certSha256,
-        o.requiredInstaller, o.strict, allPayloadEntries, rewritten.providers,
-        configKeys);
+        rewritten.originalLauncher, rewritten.originalAppComponentFactory, signing == null ? "" : signing.certSha256,
+        o.requiredInstaller, o.strict, allVmEntries, rewritten.providers,
+        vmKeys);
 
     byte[] stubDex = Files.readAllBytes(o.stubDex);
     Map<String, byte[]> nativeLibs = readNativeLibs(o.nativeDir, base, result.warnings);
 
     List<PackSupport.Entry> outputEntries = new ArrayList<>();
     for (ApkInput apk : apksList) {
-      byte[] packedApk = packOneApk(apk, payloadByApk.get(apk), payloadKey,
+      byte[] packedApk = packOneApk(apk, vmByApk.get(apk), vmKey,
           apk.base ? rewritten.bytes : null,
           apk.base ? stubDex : null,
-          apk.base ? config : null,
+          apk.base ? state : null,
           apk.base ? nativeLibs : Map.of(),
           nativeShare, pubHash);
-      byte[] finished = alignAndSign(packedApk, signing, result.warnings);
+      byte[] finished = alignAndSign(packedApk, signing, rewritten.minSdk);
       if (apks) {
         outputEntries.add(new PackSupport.Entry(
             apk.nameInBundle, ZipEntry.STORED, finished));
@@ -208,7 +208,7 @@ final class AndroidPacker {
       Files.createDirectories(o.output.toAbsolutePath().getParent());
       Files.write(o.output, PackSupport.writeZip(outputEntries));
     }
-    Crypto.wipe(payloadKey, nativeShare, serverShare);
+    VmDecryptor.wipe(vmKey, nativeShare, serverShare);
     return result;
   }
 
@@ -222,44 +222,44 @@ final class AndroidPacker {
     return name.matches("classes[0-9]*\\.dex");
   }
 
-  private static byte[] packOneApk(ApkInput apk, List<String[]> payloads, byte[] payloadKey,
+  private static byte[] packOneApk(ApkInput apk, List<String[]> vms, byte[] vmKey,
                                    byte[] rewrittenManifest, byte[] stubDex,
-                                   PackSupport.ConfigBundle config,
+                                   PackSupport.VmBundle state,
                                    Map<String, byte[]> nativeLibs,
                                    byte[] nativeShare, byte[] pubHash) throws Exception {
-    Map<String, String> dexToPayload = new LinkedHashMap<>();
-    for (String[] pair : payloads) dexToPayload.put(pair[0], pair[1]);
+    Map<String, String> dexToVm = new LinkedHashMap<>();
+    for (String[] pair : vms) dexToVm.put(pair[0], pair[1]);
     List<PackSupport.Entry> out = new ArrayList<>();
     for (PackSupport.Entry e : apk.entries) {
       if (PackSupport.isSignatureEntry(e.name)) continue;
-      if (dexToPayload.containsKey(e.name)) {
-        String payloadName = dexToPayload.get(e.name);
-        byte[] encrypted = Crypto.encrypt(payloadKey, e.data, payloadName);
-        out.add(new PackSupport.Entry(payloadName, ZipEntry.DEFLATED, encrypted));
+      if (dexToVm.containsKey(e.name)) {
+        String vmName = dexToVm.get(e.name);
+        byte[] encrypted = VmDecryptor.encrypt(vmKey, e.data, vmName);
+        out.add(new PackSupport.Entry(vmName, ZipEntry.DEFLATED, encrypted));
         continue;
       }
       if (e.name.equals("AndroidManifest.xml") && rewrittenManifest != null) {
         out.add(new PackSupport.Entry(e.name, ZipEntry.DEFLATED, rewrittenManifest));
         continue;
       }
-      if (e.name.startsWith("assets/qpair/")) continue; // stale payload
+      if (e.name.startsWith("assets/qpair/")) continue; // stale vm
       if (nativeLibs.containsKey(e.name)) continue; // replaced below
       out.add(e);
     }
     if (stubDex != null) {
       out.add(new PackSupport.Entry("classes.dex", ZipEntry.DEFLATED, stubDex));
     }
-    if (config != null) {
-      out.add(new PackSupport.Entry("assets/qpair/config.properties",
-          ZipEntry.DEFLATED, config.config));
-      out.add(new PackSupport.Entry("assets/qpair/config.pub",
-          ZipEntry.DEFLATED, config.pub.getBytes(StandardCharsets.UTF_8)));
-      out.add(new PackSupport.Entry("assets/qpair/config.sig",
-          ZipEntry.DEFLATED, config.sig.getBytes(StandardCharsets.UTF_8)));
+    if (state != null) {
+      out.add(new PackSupport.Entry("assets/qpair/vm.properties",
+          ZipEntry.DEFLATED, state.state));
+      out.add(new PackSupport.Entry("assets/qpair/state.pub",
+          ZipEntry.DEFLATED, state.pub.getBytes(StandardCharsets.UTF_8)));
+      out.add(new PackSupport.Entry("assets/qpair/state.sig",
+          ZipEntry.DEFLATED, state.sig.getBytes(StandardCharsets.UTF_8)));
     }
     for (Map.Entry<String, byte[]> lib : nativeLibs.entrySet()) {
       byte[] patched = PackSupport.patchNative(lib.getValue(), nativeShare, pubHash);
-      // Stored so the loader can map it directly; zipalign -p page-aligns it.
+      // Stored so the loader can map it directly; the pure-Java zipalign page-aligns it.
       out.add(new PackSupport.Entry(lib.getKey(), ZipEntry.STORED, patched));
     }
     return PackSupport.writeZip(out);
@@ -278,20 +278,20 @@ final class AndroidPacker {
     }
     try (var stream = Files.list(nativeDir)) {
       for (Path abiDir : stream.sorted().toList()) {
-        Path so = abiDir.resolve("libqpair_native.so");
+        Path so = abiDir.resolve("libqpair.so");
         if (!Files.exists(so)) continue;
         String abi = abiDir.getFileName().toString();
             if (!abi.equals("arm64-v8a") && !abi.equals("armeabi-v7a")) continue; // ARM Android only
         if (!existingAbis.isEmpty() && !existingAbis.contains(abi)) continue;
-        libs.put("lib/" + abi + "/libqpair_native.so", Files.readAllBytes(so));
+        libs.put("lib/" + abi + "/libqpair.so", Files.readAllBytes(so));
       }
     }
     if (libs.isEmpty()) {
-      throw new IllegalArgumentException("no libqpair_native.so for ABIs "
+      throw new IllegalArgumentException("no libqpair.so for ABIs "
           + existingAbis + " under " + nativeDir);
     }
     for (String abi : existingAbis) {
-      if (!libs.containsKey("lib/" + abi + "/libqpair_native.so")) {
+      if (!libs.containsKey("lib/" + abi + "/libqpair.so")) {
         warnings.add("no QPair native library (ARM Android only: arm64-v8a/armeabi-v7a) for ABI " + abi
             + " present in the APK; that ABI will fail to start");
       }
@@ -299,119 +299,28 @@ final class AndroidPacker {
     return libs;
   }
 
-  private static KeyPair generateConfigKeys() throws Exception {
+  private static KeyPair generateVmKeys() throws Exception {
     KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
     generator.initialize(new ECGenParameterSpec("secp256r1"));
     return generator.generateKeyPair();
   }
 
-  // ---------- zipalign + apksigner ----------
+  // ---------- bundled signing (apksig) ----------
 
-  private static final class Signing {
-    Path keystore;
-    String alias;
-    String storePass;
-    String keyPass;
-    String certSha256;
+  
 
-    static Signing resolve(Options o, List<String> warnings) throws Exception {
-      Signing s = new Signing();
-      if (o.debugSign) {
-        s.keystore = Path.of(System.getProperty("user.home"), ".android", "debug.keystore");
-        s.alias = "androiddebugkey";
-        s.storePass = "android";
-        s.keyPass = "android";
-        if (!Files.exists(s.keystore)) {
-          Files.createDirectories(s.keystore.getParent());
-          PackSupport.run(List.of("keytool", "-genkeypair", "-keystore",
-              s.keystore.toString(), "-storepass", "android", "-keypass", "android",
-              "-alias", "androiddebugkey", "-keyalg", "RSA", "-keysize", "2048",
-              "-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US"));
-        }
-      } else if (o.keystore != null) {
-        s.keystore = o.keystore;
-        s.alias = o.keyAlias;
-        s.storePass = envOr("QPAIR_KS_PASS", null);
-        s.keyPass = envOr("QPAIR_KEY_PASS", s.storePass);
-        if (s.alias == null || s.alias.isEmpty()) {
-          throw new IllegalArgumentException("--key-alias is required with --keystore");
-        }
-        if (s.storePass == null) {
-          throw new IllegalArgumentException(
-              "set QPAIR_KS_PASS (and optionally QPAIR_KEY_PASS) for the keystore");
-        }
-      } else {
-        warnings.add("no signing key: output is UNSIGNED and cannot be installed; "
-            + "use --keystore/--key-alias or --debug-sign");
-        return null;
-      }
-      s.certSha256 = certSha256(s.keystore, s.alias, s.storePass);
-      return s;
+  
+    private static byte[] alignAndSign(byte[] apk, Signing signing, int minSdk) throws Exception {
+        if (signing == null) return apk;
+        Path dir = Files.createTempDirectory("qpair-pack-");
+        Path in = dir.resolve("in.apk");
+        Path signed = dir.resolve("signed.apk");
+        Files.write(in, apk);
+        signing.signApk(in, signed, minSdk);
+        return Files.readAllBytes(signed);
     }
 
-    private static String envOr(String name, String fallback) {
-      String v = System.getenv(name);
-      return v == null || v.isEmpty() ? fallback : v;
-    }
-
-    private static String certSha256(Path keystore, String alias, String pass)
-        throws Exception {
-      for (String type : List.of("PKCS12", "JKS")) {
-        try (FileInputStream in = new FileInputStream(keystore.toFile())) {
-          KeyStore ks = KeyStore.getInstance(type);
-          ks.load(in, pass.toCharArray());
-          Certificate cert = ks.getCertificate(alias);
-          if (cert != null) return Crypto.sha256Hex(cert.getEncoded());
-        } catch (Exception ignored) {
-          // Try the next keystore type.
-        }
-      }
-      throw new IllegalArgumentException(
-          "cannot read certificate for alias " + alias + " in " + keystore);
-    }
-  }
-
-  private static byte[] alignAndSign(byte[] apk, Signing signing, List<String> warnings)
-      throws Exception {
-    Path dir = Files.createTempDirectory("qpair-pack-");
-    Path in = dir.resolve("in.apk");
-    Path aligned = dir.resolve("aligned.apk");
-    Path signed = dir.resolve("signed.apk");
-    Files.write(in, apk);
-    Path zipalign = PackSupport.findBuildTool("zipalign");
-    Path current = in;
-    if (zipalign != null) {
-      PackSupport.run(List.of(zipalign.toString(), "-p", "-f", "4",
-          in.toString(), aligned.toString()));
-      current = aligned;
-    } else {
-      warnings.add("zipalign not found (set ANDROID_HOME); stored .so may not "
-          + "be page-aligned");
-    }
-    if (signing != null) {
-      Path apksigner = PackSupport.findBuildTool("apksigner");
-      if (apksigner == null) {
-        throw new IllegalArgumentException(
-            "apksigner not found; set ANDROID_HOME to an SDK with build-tools");
-      }
-      // Passwords go through the environment, never the command line.
-      Map<String, String> env = Map.of(
-          "QPAIR_KS_PASS", signing.storePass,
-          "QPAIR_KEY_PASS", signing.keyPass);
-      PackSupport.run(List.of(apksigner.toString(), "sign",
-          "--ks", signing.keystore.toString(),
-          "--ks-key-alias", signing.alias,
-          "--ks-pass", "env:QPAIR_KS_PASS",
-          "--key-pass", "env:QPAIR_KEY_PASS",
-          "--out", signed.toString(), current.toString()), env);
-      PackSupport.run(List.of(apksigner.toString(), "verify", signed.toString()));
-      current = signed;
-    }
-    return Files.readAllBytes(current);
-  }
-}
-
-/** Shared packer helpers (zip I/O, native patching, signed config, tools). */
+/** Shared packer helpers (zip I/O, native patching, signed vm, tools). */
 final class PackSupport {
   static final class Entry {
     final String name;
@@ -425,8 +334,8 @@ final class PackSupport {
     }
   }
 
-  static final class ConfigBundle {
-    byte[] config;
+  static final class VmBundle {
+    byte[] state;
     String pub;
     String sig;
   }
@@ -483,7 +392,7 @@ final class PackSupport {
           entry.setCompressedSize(e.data.length);
           entry.setCrc(crc.getValue());
         }
-        zip.putNextEntry(entry);
+                    if (entry.getMethod() == ZipEntry.STORED) {                int alignment = e.name.startsWith("lib/") && e.name.endsWith(".so") ? 4096 : 4;                int nameLength = e.name.getBytes(StandardCharsets.UTF_8).length;                int dataOffset = bytes.size() + 30 + nameLength;                int padding = (alignment - (dataOffset % alignment)) % alignment;                if (padding > 0 && padding < 4) padding += alignment;                if (padding >= 4) {                    byte[] extra = new byte[padding];                    extra[0] = 0x35;                    extra[1] = (byte) 0xd9;                    extra[2] = (byte) (padding - 4);                    extra[3] = (byte) ((padding - 4) >>> 8);                    entry.setExtra(extra);                }            }zip.putNextEntry(entry);
         zip.write(e.data);
         zip.closeEntry();
       }
@@ -531,76 +440,39 @@ final class PackSupport {
     System.arraycopy(value, 0, lib, found, 32);
   }
 
-  static ConfigBundle createConfig(String appId, String packageName,
-                                   String originalApplication, String originalLauncher,
+  static VmBundle createVm(String appId, String packageName,
+                                   String originalApplication, String originalLauncher, String originalAppComponentFactory,
                                    String certSha256, String requiredInstaller,
-                                   boolean strict, List<String> payloadEntries,
+                                   boolean strict, List<String> vmEntries,
                                    List<String> providers, KeyPair keys) throws Exception {
     StringBuilder sb = new StringBuilder();
-    sb.append("version=2\n");
-    sb.append("app_id=").append(appId).append('\n');
-    sb.append("package_name=").append(packageName).append('\n');
-    sb.append("original_application=").append(originalApplication).append('\n');
-    sb.append("original_launcher=").append(originalLauncher).append('\n');
-    sb.append("cert_sha256=").append(certSha256).append('\n');
-        sb.append("build_hash=").append(Crypto.sha256Hex((packageName+"|"+originalApplication+"|"+String.join(",",payloadEntries)).getBytes(java.nio.charset.StandardCharsets.UTF_8))).append('\n');
-    sb.append("required_installer=").append(requiredInstaller).append('\n');
-    sb.append("strict=").append(strict ? "1" : "0").append('\n');
-    sb.append("payload=").append(String.join(",", payloadEntries)).append('\n');
-    sb.append("providers=").append(String.join(";", providers)).append('\n');
-    ConfigBundle bundle = new ConfigBundle();
-    bundle.config = sb.toString().getBytes(StandardCharsets.UTF_8);
+    sb.append("v=2\n");
+    sb.append("a=").append(appId).append('\n');
+    sb.append("p=").append(packageName).append('\n');
+    sb.append("oa=").append(originalApplication).append('\n');
+        sb.append("ol=").append(originalLauncher).append("\n");
+        sb.append("of=").append(originalAppComponentFactory).append("\n");
+    sb.append("cs=").append(certSha256).append('\n');
+        sb.append("bh=").append(VmDecryptor.sha256Hex((packageName+"|"+originalApplication+"|"+String.join(",",vmEntries)).getBytes(java.nio.charset.StandardCharsets.UTF_8))).append('\n');
+    sb.append("ri=").append(requiredInstaller).append('\n');
+    sb.append("st=").append(strict ? "1" : "0").append('\n');
+    sb.append("vm=").append(String.join(",", vmEntries)).append('\n');
+    sb.append("pr=").append(String.join(";", providers)).append('\n');
+    VmBundle bundle = new VmBundle();
+    bundle.state = sb.toString().getBytes(StandardCharsets.UTF_8);
     Signature signer = Signature.getInstance("SHA256withECDSA");
     signer.initSign(keys.getPrivate());
-    signer.update(bundle.config);
+    signer.update(bundle.state);
     bundle.sig = Base64.getEncoder().encodeToString(signer.sign());
     bundle.pub = Base64.getEncoder().encodeToString(keys.getPublic().getEncoded());
     return bundle;
   }
 
-  static Path findBuildTool(String name) {
-    List<Path> roots = new ArrayList<>();
-    for (String env : List.of("ANDROID_HOME", "ANDROID_SDK_ROOT")) {
-      String v = System.getenv(env);
-      if (v != null && !v.isEmpty()) roots.add(Path.of(v));
-    }
-    roots.add(Path.of(System.getProperty("user.home"), "Android", "Sdk"));
-    roots.add(Path.of("/usr/lib/android-sdk"));
-    roots.add(Path.of("/opt/android-sdk"));
-    for (Path root : roots) {
-      Path buildTools = root.resolve("build-tools");
-      if (!Files.isDirectory(buildTools)) continue;
-      try (var stream = Files.list(buildTools)) {
-        List<Path> versions = stream.sorted(Comparator.reverseOrder()).toList();
-        for (Path version : versions) {
-          Path tool = version.resolve(name);
-          if (Files.isExecutable(tool)) return tool;
-          Path exe = version.resolve(name + ".exe");
-          if (Files.isExecutable(exe)) return exe;
-          Path bat = version.resolve(name + ".bat");
-          if (Files.exists(bat)) return bat;
-        }
-      } catch (Exception ignored) {
-        // Keep searching other roots.
-      }
-    }
-    return null;
-  }
+  
 
-  static void run(List<String> command) throws Exception {
-    run(command, Map.of());
-  }
+  
 
-  static void run(List<String> command, Map<String, String> extraEnv) throws Exception {
-    ProcessBuilder builder = new ProcessBuilder(command);
-    builder.environment().putAll(extraEnv);
-    builder.inheritIO();
-    int exit = builder.start().waitFor();
-    if (exit != 0) {
-      throw new IllegalStateException("command failed (" + exit + "): "
-          + String.join(" ", command.subList(0, Math.min(3, command.size()))));
-    }
-  }
+  
 
-  static File unused() { return null; } // keeps imports honest on all JDKs
+}
 }

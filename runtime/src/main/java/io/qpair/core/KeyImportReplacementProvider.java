@@ -1,4 +1,4 @@
-package io.qpair.android;
+package io.qpair.core;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -14,11 +14,11 @@ import android.util.Log;
  * so an encrypted provider class would crash the process before the
  * license activity could ever show. The packer renames every provider to
  * this proxy and records {@code authority|originalClass} in the signed
- * config. Once the payload is loaded the proxy creates and delegates to
+ * state. Once the vm is loaded the proxy creates and delegates to
  * the real provider; before activation it answers with empty results.
  */
-public class QPairProviderProxy extends ContentProvider {
-  private static final java.util.List<QPairProviderProxy> INSTANCES = java.util.Collections.synchronizedList(new java.util.ArrayList<QPairProviderProxy>()); private ContentProvider delegate; static void initDelegates() { java.util.List<QPairProviderProxy> copy; synchronized (INSTANCES) { copy = new java.util.ArrayList<>(INSTANCES); } for (QPairProviderProxy p : copy) p.delegate(); }
+public class KeyImportReplacementProvider extends ContentProvider {
+  private static final java.util.List<KeyImportReplacementProvider> INSTANCES = java.util.Collections.synchronizedList(new java.util.ArrayList<KeyImportReplacementProvider>()); private ContentProvider delegate; static void initDelegates() { java.util.List<KeyImportReplacementProvider> copy; synchronized (INSTANCES) { copy = new java.util.ArrayList<>(INSTANCES); } for (KeyImportReplacementProvider p : copy) p.delegate(); }
   private ProviderInfo info;
 
   @Override
@@ -29,12 +29,12 @@ public class QPairProviderProxy extends ContentProvider {
 
   private synchronized ContentProvider delegate() {
     if (delegate != null) return delegate;
-    if (!QPairApplication.payloadReady || QPairApplication.config == null
-        || QPairApplication.payloadClassLoader == null || info == null) {
+    if (!KeyImportApplication.vmReady || KeyImportApplication.state == null
+        || KeyImportApplication.vmClassLoader == null || info == null) {
       return null;
     }
     String original = null;
-    for (String spec : QPairApplication.config.providerSpecs) {
+    for (String spec : KeyImportApplication.state.providerSpecs) {
       int sep = spec.indexOf('|');
       if (sep > 0 && spec.substring(0, sep).equals(info.authority)) {
         original = spec.substring(sep + 1);
@@ -46,7 +46,7 @@ public class QPairProviderProxy extends ContentProvider {
       return null;
     }
     try {
-      Class<?> clazz = Class.forName(original, true, QPairApplication.payloadClassLoader);
+      Class<?> clazz = Class.forName(original, true, KeyImportApplication.vmClassLoader);
       ContentProvider provider =
           (ContentProvider) clazz.getDeclaredConstructor().newInstance();
       ProviderInfo copy = new ProviderInfo(info);

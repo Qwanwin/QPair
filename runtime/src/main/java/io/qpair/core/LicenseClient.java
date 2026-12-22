@@ -20,12 +20,12 @@ import java.nio.charset.StandardCharsets;
  * <p>Return format: {@code "<status>\n<body>"}, or {@code null} on a
  * transport failure. The native side parses and validates the body.
  */
-public final class NativeTransport {
+public final class LicenseClient {
   private static final int MAX_BODY_BYTES = 64 * 1024;
 
-  private NativeTransport() {}
+  private LicenseClient() {}
 
-  public static String post(String url, String anonKey, String jsonBody) {
+  public static String post(String url, String k2Key, String jsonBody) {
     HttpURLConnection conn = null;
     try {
       java.net.URL u=new java.net.URL(url);if((!"https".equals(u.getProtocol())&&!("http".equals(u.getProtocol())&&("127.0.0.1".equals(u.getHost())||"10.0.2.2".equals(u.getHost())||"localhost".equals(u.getHost()))))||u.getHost()==null||u.getHost().isEmpty()||u.getUserInfo()!=null) throw new java.io.IOException("bad url");conn=(HttpURLConnection)u.openConnection();conn.setInstanceFollowRedirects(false);
@@ -36,13 +36,13 @@ public final class NativeTransport {
       conn.setUseCaches(false);
       conn.setRequestProperty("Content-Type", "application/json");
       conn.setRequestProperty("Accept", "application/json");
-      conn.setRequestProperty("apikey", anonKey);
-      conn.setRequestProperty("Authorization", "Bearer " + anonKey);
-      conn.setRequestProperty("X-Client-Info", "qpair/2");
-      byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
-      conn.setFixedLengthStreamingMode(payload.length);
+      conn.setRequestProperty(new String(new char[]{97,112,105,107,101,121}), k2Key);
+      conn.setRequestProperty("Authorization", "Bearer " + k2Key);
+      conn.setRequestProperty("X-Client-Info", "vm/2");
+      byte[] vm = jsonBody.getBytes(StandardCharsets.UTF_8);
+      conn.setFixedLengthStreamingMode(vm.length);
       try (OutputStream out = conn.getOutputStream()) {
-        out.write(payload);
+        out.write(vm);
       }
       int status = conn.getResponseCode();
       InputStream in = status >= 400 ? conn.getErrorStream() : conn.getInputStream();

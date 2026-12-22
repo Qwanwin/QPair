@@ -1,9 +1,9 @@
 package io.qpair.core;
 
-/** JNI bridge to libqpair_native.so. ARM Android only (arm64-v8a / armeabi-v7a). */
-public final class NativeSupabase {
+/** JNI bridge to libqpair.so. ARM Android only (arm64-v8a / armeabi-v7a). */
+public final class VMRunner {
     private static boolean loaded;
-    private NativeSupabase() {}
+    private VMRunner() {}
 
     public static String platform() {
         String arch = System.getProperty("os.arch", "");
@@ -14,31 +14,31 @@ public final class NativeSupabase {
 
     static synchronized void ensureLoaded() {
         if (loaded) return;
-        try { System.loadLibrary("qpair_native"); }
-        catch (UnsatisfiedLinkError e) { throw new IllegalStateException("libqpair_native.so missing for " + platform() + " (ARM Android only)", e); }
+        try { System.loadLibrary("qpair"); }
+        catch (UnsatisfiedLinkError e) { throw new IllegalStateException("libqpair.so missing for " + platform() + " (ARM Android only)", e); }
         loaded = true;
     }
 
-    /** True when a Supabase link was baked into this native build. */
+    /** True when a License link was baked into this native build. */
   public static boolean check() {
     ensureLoaded();
-    return nativeCheck();
+    return vmCheck();
   }
 
   public static String version() {
     ensureLoaded();
-    return nativeVersion();
+    return vmVersion();
   }
 
   /**
-   * Fetches and unwraps the payload key. Returns the 32-byte payload key
+   * Fetches and unwraps the vm key. Returns the 32-byte vm key
    * (server share XOR pack-time native share) or {@code null}; see
    * {@link #lastError()} for the reason. The license and device id are
    * consumed inside native code.
    */
   public static byte[] fetchKey(String appId, String license, String deviceId, String sig, String build) {
     ensureLoaded();
-    return nativeFetchKey(appId, license, deviceId==null?"":deviceId,platform(),sig==null?"":sig,build==null?"":build);
+    return vmFetch(appId, license, deviceId==null?"":deviceId,platform(),sig==null?"":sig,build==null?"":build);
   }
 
   public static byte[] fetchKey(String appId, String license) {
@@ -47,7 +47,7 @@ public final class NativeSupabase {
 
   public static String lastError() {
     ensureLoaded();
-    String e = nativeLastError();
+    String e = vmLastError();
     return e == null ? "unknown native error" : e;
   }
 
@@ -55,9 +55,9 @@ public final class NativeSupabase {
    * True when {@code pubKeyBytes} hashes to the value the packer patched
    * into this library. Unpatched development builds accept any key.
    */
-  public static boolean verifyConfigKey(byte[] pubKeyBytes) {
+  public static boolean verifyKey(byte[] pubKeyBytes) {
     ensureLoaded();
-    return nativeVerifyConfigKey(pubKeyBytes);
+    return vmVerifyKey(pubKeyBytes);
   }
 
   /**
@@ -65,18 +65,18 @@ public final class NativeSupabase {
    * certificate binding). Returns an opaque token on success, null when a
    * check fails; see {@link #lastError()}.
    */
-  public static String integrityToken(String packageName, String certSha256, boolean strict) {
+  public static String vmToken(String packageName, String certSha256, boolean strict) {
     ensureLoaded();
-    return nativeIntegrityToken(packageName == null ? "" : packageName,
+    return vmToken(packageName == null ? "" : packageName,
         certSha256 == null ? "" : certSha256, strict);
   }
 
-  private static native boolean nativeCheck();
-  private static native String nativeVersion();
-  private static native byte[] nativeFetchKey(String appId, String license, String deviceId,
+  private static native boolean vmCheck();
+  private static native String vmVersion();
+  private static native byte[] vmFetch(String appId, String license, String deviceId,
       String platform, String sig, String build);
-  private static native String nativeLastError();
-  private static native boolean nativeVerifyConfigKey(byte[] pubKeyBytes);
-  private static native String nativeIntegrityToken(String packageName, String certSha256,
+  private static native String vmLastError();
+  private static native boolean vmVerifyKey(byte[] pubKeyBytes);
+  private static native String vmToken(String packageName, String certSha256,
       boolean strict);
 }

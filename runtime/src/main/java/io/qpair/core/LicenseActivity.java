@@ -1,4 +1,4 @@
-package io.qpair.android;
+package io.qpair.core;
 
 import android.app.Activity;
 import android.app.AlarmManager;
@@ -15,12 +15,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * License gate shown when the payload cannot be unlocked yet (no license,
+ * License gate shown when the vm cannot be unlocked yet (no license,
  * rejected license, network failure, integrity failure). Entering a license
  * stores it KeyStore-encrypted and restarts the process, so the full
  * PairIP-style stub flow runs again from {@code attachBaseContext}.
  */
-public final class QPairLicenseActivity extends Activity {
+public final class LicenseActivity extends Activity {
   public static final String EXTRA_ERROR = "io.qpair.ERROR";
   /** Test hook: only honored when the app is debuggable (emulator VM test). */
   public static final String EXTRA_TEST_LICENSE = "qpair_license";
@@ -31,7 +31,7 @@ public final class QPairLicenseActivity extends Activity {
         && getIntent() != null && getIntent().hasExtra(EXTRA_TEST_LICENSE)) {
       String testLicense=(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0?getIntent().getStringExtra(EXTRA_TEST_LICENSE):null;
       if (testLicense != null && !testLicense.trim().isEmpty()) {
-        QPairStore.saveLicense(this, testLicense.trim());
+        VMStore.saveLicense(this, testLicense.trim());
         activateAndLaunch();
         return;
       }
@@ -63,7 +63,7 @@ public final class QPairLicenseActivity extends Activity {
         input.setError("License key required");
         return;
       }
-      QPairStore.saveLicense(this, license);
+      VMStore.saveLicense(this, license);
       activateAndLaunch();
     });
     root.addView(activate);
@@ -74,8 +74,8 @@ public final class QPairLicenseActivity extends Activity {
     setContentView(root);
   }
 
-  private void activateAndLaunch() { new Thread(() -> { boolean ok = QPairApplication.retryUnlock(this); runOnUiThread(() -> { if (ok) { Intent launch = new Intent(this, QPairStartupActivity.class); launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK); startActivity(launch); } else { Intent license = new Intent(this, QPairLicenseActivity.class); license.putExtra(EXTRA_ERROR, QPairApplication.failureMessage); startActivity(license); } finish(); }); }).start(); } private void restartApp() {
-    Intent launch = new Intent(this, QPairStartupActivity.class);
+  private void activateAndLaunch() { new Thread(() -> { boolean ok = KeyImportApplication.retryUnlock(this); runOnUiThread(() -> { if (ok) { Intent launch = new Intent(this, StartupActivity.class); launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK); startActivity(launch); } else { Intent license = new Intent(this, LicenseActivity.class); license.putExtra(EXTRA_ERROR, KeyImportApplication.failureMessage); startActivity(license); } finish(); }); }).start(); } private void restartApp() {
+    Intent launch = new Intent(this, StartupActivity.class);
     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
     PendingIntent pending = PendingIntent.getActivity(this, 0x5150, launch,
         PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);

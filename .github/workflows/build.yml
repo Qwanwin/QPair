@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Full build against a local mock Supabase: ARM Android only
+  # Full build against a local mock license server: ARM Android only
   # (arm64-v8a + armeabi-v7a), sample APK + APKS pack and verify.
   build:
     runs-on: ubuntu-latest
@@ -38,29 +38,31 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-}"
           ls "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platforms"
           ls "$ANDROID_HOME/ndk" || true
-      - name: Build ARM Android (packer + APK/APKS, mock Supabase)
+      - name: Build ARM Android (packer + APK/APKS, mock license server)
         run: bash ./build.sh
       - name: Verify ARM-only artifacts
         run: |
-          test -f dist/android/lib/arm64-v8a/libqpair_native.so
-          test -f dist/android/lib/armeabi-v7a/libqpair_native.so
-          test ! -e dist/android/lib/x86_64
-          test ! -e dist/android/lib/x86
+          test -f lib/arm64-v8a/libqpair.so
+          test -f lib/armeabi-v7a/libqpair.so
+          test ! -e lib/x86_64
+          test ! -e lib/x86
           test ! -e dist/sample-qpair.jar
-          unzip -l dist/sample-qpair.apk | grep -q 'lib/arm64-v8a/libqpair_native.so'
-          unzip -l dist/sample-qpair.apk | grep -q 'lib/armeabi-v7a/libqpair_native.so'
-          ! unzip -l dist/sample-qpair.apk | grep -qE 'lib/(x86|x86_64)/'
+          unzip -l dist/sample-qpair-protected.apk | grep -q 'lib/arm64-v8a/libqpair.so'
+          unzip -l dist/sample-qpair-protected.apk | grep -q 'lib/armeabi-v7a/libqpair.so'
+          ! unzip -l dist/sample-qpair-protected.apk | grep -qE 'lib/(x86|x86_64)/'
       - name: Upload artifacts
         uses: actions/upload-artifact@v5
         with:
           name: qpair-dist
           path: |
-            dist/
+            dist/qpair.jar
+            dist/sample-qpair-protected.apk
+            dist/sample-qpair-protected.apks
             build/sample-pack.env
           if-no-files-found: error
 
   # VM test: boot an Android emulator, install the packed sample, activate
-  # it against the mock Supabase on the host, and verify the original
+  # it against the mock license server on the host, and verify the original
   # Application/provider/activity run from the encrypted payload.
   emulator-vm:
     needs: build
@@ -88,7 +90,7 @@ jobs:
           disable-animations: true
           script: bash tools/emulator_test.sh
 
-  # Release build with the real Supabase link baked hidden into the native
+  # Release build with the real license-server link baked hidden into the native
   # libraries. Set repo secrets QPAIR_SUPABASE_URL + QPAIR_SUPABASE_ANON_KEY
   # and re-run (Actions > build > Run workflow) to refresh the artifact.
   # Without the secrets this job is a no-op notice, not a failure.
@@ -106,7 +108,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Build with real Supabase link (if secrets are set)
+      - name: Build with real license-server link (if secrets are set)
         run: |
           if [ -z "$QPAIR_SUPABASE_URL" ] || [ -z "$QPAIR_SUPABASE_ANON_KEY" ]; then
             echo "::notice::QPAIR_SUPABASE_URL / QPAIR_SUPABASE_ANON_KEY secrets not set; skipping release build"
@@ -121,6 +123,7 @@ jobs:
           name: qpair-release
           path: |
             dist/qpair.jar
-            dist/android/
+            dist/sample-qpair-protected.apk
+            dist/sample-qpair-protected.apks
             dist/README.txt
           if-no-files-found: ignore

@@ -1,25 +1,25 @@
 // QPair native (C++) layer - PairIP-style stub core.
 //
-// The Supabase URL, anon key and RPC path are XOR-encoded into this library
-// at build time (tools/gen_native_config.py, from CI secrets) and decoded
+// The License URL, k2 key and license path are XOR-encoded into this library
+// at build time (tools/gen_vm_header.py, from CI secrets) and decoded
 // only here, in memory. Java bytecode, the APK/JAR manifest and the string
 // table never reveal the link. This is obfuscation, not a vault: anyone who
-// can run the app can in principle instrument it, so the Supabase RPC checks
+// can run the app can in principle instrument it, so the License license checks
 // (license, expiry, revocation, device binding) are the real gate.
 //
 // Stronger than v1:
 //  * The server returns the key share wrapped per-device
 //    (HMAC-SHA256 keystream keyed by license+app+device); the raw share
 //    never crosses the wire or touches Java.
-//  * The payload key is split: payload = serverShare XOR nativeShare, where
+//  * The vm key is split: vm = serverShare XOR nativeShare, where
 //    nativeShare is patched into this library by the packer per pack.
-//  * The SHA-256 of the config-signing public key is patched in per pack;
-//    a swapped config/pubkey pair is rejected here.
+//  * The SHA-256 of the vm-signing public key is patched in per pack;
+//    a swapped state/pubkey pair is rejected here.
 //  * An integrity VM (tiny register bytecode interpreter) binds package
 //    name + pinned signing certificate + patched slots and refuses
 //    debugger-traced processes (and, in strict mode, root/emulator).
 //
-// HTTPS: Android Java transport (NativeTransport) via JNI callback,
+// HTTPS: Android Java transport (LicenseClient) via JNI callback,
 // so native builds the request and moves bytes through a JNI transport
 // (HttpURLConnection) - secrets still originate and end in native code.
 #include <jni.h>
@@ -30,7 +30,7 @@
 #include <string>
 #include <vector>
 
-#include "qpair_config.h"  // generated, gitignored - see tools/gen_native_config.py
+#include "vm_header.h"  // generated, gitignored - see tools/gen_vm_header.py
 
 #include <unistd.h>
 #if defined(__ANDROID__)
@@ -231,7 +231,7 @@ std::string jsonEscape(const std::string& s) {
   return out;
 }
 
-// Extracts a top-level string field from a flat JSON object (PostgREST RPC
+// Extracts a top-level string field from a flat JSON object (PostgREST license
 // responses are flat here). Returns false when absent/not a string.
 bool jsonStringField(const std::string& json, const std::string& field, std::string& out) {
   std::string needle = "\"" + field + "\"";
@@ -251,7 +251,8 @@ bool jsonStringField(const std::string& json, const std::string& field, std::str
   return false;
 }
 
-std::string decodeConfig(const unsigned char* enc, size_t len) {
+static std::string decodeKey(std::initializer_list<unsigned char> bytes) { std::string out; for (unsigned char b : bytes) out.push_back(static_cast<char>(b ^ 0x5a)); return out; }
+std::string decodeVm(const unsigned char* enc, size_t len) {
   std::string out;
   out.resize(len);
   uint32_t state = QPAIR_XOR_SEED;
@@ -262,7 +263,7 @@ std::string decodeConfig(const unsigned char* enc, size_t len) {
   return out;
 }
 
-bool configured() { return QPAIR_URL_LEN > 0 && QPAIR_ANON_LEN > 0; }
+bool vmReady() { return QPAIR_U2_LEN > 0 && QPAIR_K2_LEN > 0; }
 
 std::string fromJString(JNIEnv* env, jstring s) {
   if (!s) return "";
@@ -274,21 +275,21 @@ std::string fromJString(JNIEnv* env, jstring s) {
 
 struct HttpResult { long status = 0; std::string body; bool transportOk = false; };
 
-HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& anon,
+HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& k2,
                     const std::string& json) {
   HttpResult result;
-  jclass cls = env->FindClass("io/qpair/core/NativeTransport");
+  jclass cls = env->FindClass("io/qpair/core/LicenseClient");
   if (!cls) { env->ExceptionClear(); return result; }
   jmethodID post = env->GetStaticMethodID(
       cls, "post",
       "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   if (!post) { env->ExceptionClear(); return result; }
   jstring jUrl = env->NewStringUTF(url.c_str());
-  jstring jAnon = env->NewStringUTF(anon.c_str());
+  jstring jK2 = env->NewStringUTF(k2.c_str());
   jstring jJson = env->NewStringUTF(json.c_str());
-  auto* jResp = (jstring)env->CallStaticObjectMethod(cls, post, jUrl, jAnon, jJson);
+  auto* jResp = (jstring)env->CallStaticObjectMethod(cls, post, jUrl, jK2, jJson);
   env->DeleteLocalRef(jUrl);
-  env->DeleteLocalRef(jAnon);
+  env->DeleteLocalRef(jK2);
   env->DeleteLocalRef(jJson);
   if (env->ExceptionCheck()) { env->ExceptionClear(); return result; }
   if (!jResp) return result;
@@ -378,22 +379,22 @@ void runVm(const uint64_t inputs[4], uint64_t outputs[4]) {
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
-Java_io_qpair_core_NativeSupabase_nativeCheck(JNIEnv*, jclass) {
-  return configured() ? JNI_TRUE : JNI_FALSE;
+Java_io_qpair_core_VMRunner_vmCheck(JNIEnv*, jclass) {
+  return vmReady() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jstring JNICALL
-Java_io_qpair_core_NativeSupabase_nativeVersion(JNIEnv* env, jclass) {
-  return env->NewStringUTF("qpair-native/2");
+Java_io_qpair_core_VMRunner_vmVersion(JNIEnv* env, jclass) {
+  return env->NewStringUTF("qpair/2");
 }
 
 JNIEXPORT jstring JNICALL
-Java_io_qpair_core_NativeSupabase_nativeLastError(JNIEnv* env, jclass) {
+Java_io_qpair_core_VMRunner_vmLastError(JNIEnv* env, jclass) {
   return env->NewStringUTF(g_error.c_str());
 }
 
 JNIEXPORT jboolean JNICALL
-Java_io_qpair_core_NativeSupabase_nativeVerifyConfigKey(JNIEnv* env, jclass,
+Java_io_qpair_core_VMRunner_vmVerifyKey(JNIEnv* env, jclass,
                                                          jbyteArray pubKey) {
   if (slotIsZero(qpair_pubhash_slot)) return JNI_TRUE;  // unpatched dev build
   if (!pubKey) return JNI_FALSE;
@@ -408,7 +409,7 @@ Java_io_qpair_core_NativeSupabase_nativeVerifyConfigKey(JNIEnv* env, jclass,
 }
 
 JNIEXPORT jstring JNICALL
-Java_io_qpair_core_NativeSupabase_nativeIntegrityToken(JNIEnv* env, jclass,
+Java_io_qpair_core_VMRunner_vmToken(JNIEnv* env, jclass,
                                                        jstring packageName,
                                                        jstring certSha256,
                                                        jboolean strict) {
@@ -441,26 +442,23 @@ Java_io_qpair_core_NativeSupabase_nativeIntegrityToken(JNIEnv* env, jclass,
 }
 
 JNIEXPORT jbyteArray JNICALL
-Java_io_qpair_core_NativeSupabase_nativeFetchKey(JNIEnv* env, jclass, jstring appId,
+Java_io_qpair_core_VMRunner_vmFetch(JNIEnv* env, jclass, jstring appId,
                                                  jstring license, jstring deviceId,
                                                  jstring platform, jstring sig, jstring build) {
-  if (!configured()) {
-    setError("CONFIG: no Supabase link baked into the native library");
+  if (!vmReady()) {
+    setError("CONFIG: no License link baked into the native library");
     return nullptr;
   }
   std::string app = fromJString(env, appId);
   std::string lic = fromJString(env, license);
   std::string device = fromJString(env, deviceId);
   std::string plat=fromJString(env,platform); std::string sigh=fromJString(env,sig); std::string buildh=fromJString(env,build);
-  std::string url = decodeConfig(QPAIR_URL_ENC, QPAIR_URL_LEN) +
-                    decodeConfig(QPAIR_RPC_ENC, QPAIR_RPC_LEN);
-  std::string anon = decodeConfig(QPAIR_ANON_ENC, QPAIR_ANON_LEN);
-  std::string json = "{\"p_app_id\":\"" + jsonEscape(app) +
-                     "\",\"p_license_key\":\"" + jsonEscape(lic) +
-                     "\",\"p_device_id\":\"" + jsonEscape(device) +
-                     "\",\"p_platform\":\"" + jsonEscape(plat)+"\",\"p_sig_hash\":\""+jsonEscape(sigh)+"\",\"p_build_hash\":\""+jsonEscape(buildh)+"\"}";
-  HttpResult http = httpPost(env, url, anon, json);
-  secureZero(url); secureZero(anon); secureZero(json);
+  std::string url = decodeVm(QPAIR_U2_ENC, QPAIR_U2_LEN) +
+                    decodeVm(QPAIR_P2_ENC, QPAIR_P2_LEN);
+  std::string k2 = decodeVm(QPAIR_K2_ENC, QPAIR_K2_LEN);
+  std::string json = "{" + "\"" + decodeKey({42,5,59,42,42,5,51,62}) + "\":\"" + jsonEscape(app) + "\"" + "," + "\"" + decodeKey({42,5,54,51,57,63,52,41,63,5,49,63,35}) + "\":\"" + jsonEscape(lic) + "\"" + "," + "\"" + decodeKey({42,5,62,63,44,51,57,63,5,51,62}) + "\":\"" + jsonEscape(device) + "\"" + "," + "\"" + decodeKey({42,5,42,54,59,46,60,53,40,55}) + "\":\"" + jsonEscape(plat) + "\"" + "," + "\"" + decodeKey({42,5,41,51,61,5,50,59,41,50}) + "\":\"" + jsonEscape(sigh) + "\"" + "," + "\"" + decodeKey({42,5,56,47,51,54,62,5,50,59,41,50}) + "\":\"" + jsonEscape(buildh) + "\"}";
+  HttpResult http = httpPost(env, url, k2, json);
+  secureZero(url); secureZero(k2); secureZero(json);
   if (!http.transportOk) {
     if (g_error.rfind("NETWORK:", 0) != 0) setError("NETWORK: HTTPS request failed");
     secureZero(lic);
@@ -483,8 +481,8 @@ Java_io_qpair_core_NativeSupabase_nativeFetchKey(JNIEnv* env, jclass, jstring ap
   // PostgREST may return an object or a one-element array of objects.
   std::vector<unsigned char> serverShare;
   std::string wrappedB64, nonceB64, plainB64;
-  if (jsonStringField(http.body, "wrapped_key_b64", wrappedB64) &&
-      jsonStringField(http.body, "nonce_b64", nonceB64)) {
+  if (jsonStringField(http.body, decodeKey({45,40,59,42,42,63,62,5,49,63,35,5,56,108,110}), wrappedB64) &&
+      jsonStringField(http.body, decodeKey({52,53,52,57,63,5,56,108,110}), nonceB64)) {
     std::vector<unsigned char> wrapped, nonce;
     if (!base64Decode(wrappedB64, wrapped) || !base64Decode(nonceB64, nonce) ||
         wrapped.size() != 32 || nonce.empty()) {
@@ -521,14 +519,14 @@ Java_io_qpair_core_NativeSupabase_nativeFetchKey(JNIEnv* env, jclass, jstring ap
     return nullptr;
   }
   secureZero(lic); secureZero(http.body);
-  // payload key = server share XOR pack-time native share.
-  unsigned char payloadKey[32];
+  // vm key = server share XOR pack-time native share.
+  unsigned char vmKey[32];
   for (int i = 0; i < 32; i++)
-    payloadKey[i] = (unsigned char)(serverShare[i] ^ qpair_share_slot[16 + i]);
+    vmKey[i] = (unsigned char)(serverShare[i] ^ qpair_share_slot[16 + i]);
   secureZero(serverShare.data(), serverShare.size());
   jbyteArray out = env->NewByteArray(32);
-  env->SetByteArrayRegion(out, 0, 32, reinterpret_cast<const jbyte*>(payloadKey));
-  secureZero(payloadKey, sizeof(payloadKey));
+  env->SetByteArrayRegion(out, 0, 32, reinterpret_cast<const jbyte*>(vmKey));
+  secureZero(vmKey, sizeof(vmKey));
   setError("OK");
   return out;
 }

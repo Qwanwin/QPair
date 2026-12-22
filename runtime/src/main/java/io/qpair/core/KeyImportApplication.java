@@ -1,4 +1,4 @@
-package io.qpair.android;
+package io.qpair.core;
 
 import android.app.Application;
 import android.content.Context;
@@ -16,10 +16,10 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.util.Log;
 import dalvik.system.DexClassLoader;
-import io.qpair.core.Crypto;
-import io.qpair.core.NativeSupabase;
-import io.qpair.core.QPairConfig;
-import io.qpair.core.SupabaseKeyClient;
+import io.qpair.core.VmDecryptor;
+import io.qpair.core.VMRunner;
+import io.qpair.core.SignatureCheck;
+import io.qpair.core.LicenseCheck;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -42,42 +42,42 @@ import javax.crypto.spec.GCMParameterSpec;
 /**
  * PairIP-style stub Application. The packer rewrites
  * {@code android:name} on {@code <application>} to this class, encrypts every
- * {@code classes*.dex} (base + splits) into {@code assets/qpair/payload/},
- * and renames the launcher activity to {@link QPairStartupActivity} and
- * content providers to {@link QPairProviderProxy}.
+ * {@code classes*.dex} (base + splits) into {@code assets/qpair/vm/},
+ * and renames the launcher activity to {@link StartupActivity} and
+ * content providers to {@link KeyImportReplacementProvider}.
  *
  * <p>Flow in {@link #attachBaseContext} (before providers and before
- * {@code onCreate}): verify the signed config, package name, pinned signing
+ * {@code onCreate}): verify the signed vm, package name, pinned signing
  * certificate and installer; run the native integrity VM; resolve the
- * payload key from Supabase through the native layer using the license the
+ * vm key from License through the native layer using the license the
  * user entered (never baked into the APK) bound to this device; decrypt the
  * dex files into the code cache (read-only, as Android 14+ requires for
  * dynamically loaded code); swap {@code LoadedApk.mClassLoader} so manifest
- * components resolve to payload classes; then instantiate the original
+ * components resolve to vm classes; then instantiate the original
  * Application and delegate its lifecycle.
  *
  * <p>If no license is stored yet, or the check fails, startup does not
- * crash: state is recorded and {@link QPairStartupActivity} routes to
- * {@link QPairLicenseActivity}, exactly like PairIP's license activity.
+ * crash: state is recorded and {@link StartupActivity} routes to
+ * {@link LicenseActivity}, exactly like PairIP's license activity.
  * After activation the process restarts so providers and the original
- * Application are created cleanly with the payload classloader.
+ * Application are created cleanly with the vm classloader.
  */
-public class QPairApplication extends Application {
-  private static final String TAG = "QPair";
+public class KeyImportApplication extends Application {
+  private static final String TAG = "VMRunner";
 
-  static volatile QPairConfig config;
-  static volatile ClassLoader payloadClassLoader;
+  static volatile SignatureCheck state; static volatile String actualCertSha256 = "";
+  static volatile ClassLoader vmClassLoader;
   static volatile Application originalApplication;
   static volatile String failureMessage;
-  static volatile boolean payloadReady;
+  static volatile boolean vmReady;
 
   @Override
   protected void attachBaseContext(Context base) {
     super.attachBaseContext(base);
     try {
-      loadPayload(base);
-      payloadReady = true; QPairProviderProxy.initDelegates();
-      Log.i(TAG, "payload ready app=" + config.appId);
+      loadVm(base);
+      vmReady = true; KeyImportReplacementProvider.initDelegates();
+      Log.i(TAG, "vm ready app=" + state.appId);
     } catch (Throwable t) {
       // Never crash here: the license/startup activity must be able to run
       // from the stub dex and explain or fix the problem.
@@ -86,42 +86,42 @@ public class QPairApplication extends Application {
     }
   }
 
-  static synchronized boolean retryUnlock(Context context) { if (payloadReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof QPairApplication)) return false; try { ((QPairApplication) app).loadPayload(app); payloadReady = true; QPairProviderProxy.initDelegates(); failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = t.getMessage() == null ? t.toString() : t.getMessage(); Log.w(TAG, "unlock failed"); return false; } } private void loadPayload(Context base) throws Exception {
-    byte[] configBytes = readAsset(base, "qpair/config.properties");
-    byte[] pubKey = QPairConfig.decodeBase64(
-        new String(readAsset(base, "qpair/config.pub"), StandardCharsets.UTF_8));
-    byte[] signature = QPairConfig.decodeBase64(
-        new String(readAsset(base, "qpair/config.sig"), StandardCharsets.UTF_8));
-    config = QPairConfig.verified(configBytes, pubKey, signature);
+  static synchronized boolean retryUnlock(Context context) { if (vmReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof KeyImportApplication)) return false; try { ((KeyImportApplication) app).loadVm(app); vmReady = true; KeyImportReplacementProvider.initDelegates(); failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = t.getMessage() == null ? t.toString() : t.getMessage(); Log.w(TAG, "unlock failed"); return false; } } private void loadVm(Context base) throws Exception {
+    byte[] vmBytes = readAsset(base, "qpair/vm.properties");
+    byte[] pubKey = SignatureCheck.decodeBase64(
+        new String(readAsset(base, "qpair/vm.pub"), StandardCharsets.UTF_8));
+    byte[] signature = SignatureCheck.decodeBase64(
+        new String(readAsset(base, "qpair/vm.sig"), StandardCharsets.UTF_8));
+    state = SignatureCheck.verified(vmBytes, pubKey, signature);
 
-    if (!config.packageName.isEmpty() && !config.packageName.equals(base.getPackageName())) {
+    if (!state.packageName.isEmpty() && !state.packageName.equals(base.getPackageName())) {
       throw new IllegalStateException("INTEGRITY: package name mismatch");
     }
-    String cert = signingCertSha256(base);
-    if (!config.certSha256.isEmpty() && !Crypto.constantTimeEquals(config.certSha256, cert)) {
+    String cert = signingCertSha256(base); actualCertSha256 = cert;
+    if (state.certSha256.isEmpty() || cert.isEmpty() || !VmDecryptor.constantTimeEquals(state.certSha256, cert)) {
       throw new IllegalStateException("INTEGRITY: signing certificate mismatch (re-signed APK?)");
     }
-    if (!config.requiredInstaller.isEmpty()) {
+    if (!state.requiredInstaller.isEmpty()) {
       String installer = installerPackage(base);
-      if (!config.requiredInstaller.equals(installer)) {
+      if (!state.requiredInstaller.equals(installer)) {
         throw new IllegalStateException("INTEGRITY: unexpected installer " + installer);
       }
     }
-    if (config.strict && Debug.isDebuggerConnected()) {
+    if (state.strict && Debug.isDebuggerConnected()) {
       throw new IllegalStateException("INTEGRITY: debugger attached (strict mode)");
     }
-    String token = NativeSupabase.integrityToken(base.getPackageName(), cert, config.strict);
+    String token = VMRunner.vmToken(base.getPackageName(), cert, state.strict);
     if (token == null) {
-      throw new IllegalStateException("integrity check failed: " + NativeSupabase.lastError());
+      throw new IllegalStateException("integrity check failed: " + VMRunner.lastError());
     }
 
-    String license = QPairStore.license(base);
+    String license = VMStore.license(base);
     if (license == null) {
       throw new IllegalStateException("LICENSE: activation required");
     }
     byte[] key = resolveKey(base, license);
     try {
-      List<File> dexFiles = decryptPayload(base, key);
+      List<File> dexFiles = decryptVm(base, key);
       StringBuilder dexPath = new StringBuilder();
       for (File dex : dexFiles) {
         if (dexPath.length() > 0) dexPath.append(File.pathSeparator);
@@ -130,12 +130,12 @@ public class QPairApplication extends Application {
       String nativeDir = base.getApplicationInfo().nativeLibraryDir;
       DexClassLoader loader = new DexClassLoader(
           dexPath.toString(), base.getCodeCacheDir().getAbsolutePath(), nativeDir,
-          QPairApplication.class.getClassLoader());
-      payloadClassLoader = loader;
+          KeyImportApplication.class.getClassLoader());
+      vmClassLoader = loader;
       installClassLoader(loader);
       createOriginalApplication(base, loader);
     } finally {
-      Crypto.wipe(key);
+      VmDecryptor.wipe(key);
     }
   }
 
@@ -146,7 +146,7 @@ public class QPairApplication extends Application {
     AtomicReference<Throwable> error = new AtomicReference<>();
     Thread worker = new Thread(() -> {
       try {
-        result.set(SupabaseKeyClient.resolveKey(config.appId,license,deviceId,config.certSha256,config.buildHash));
+        result.set(LicenseCheck.resolveKey(state.appId,license,deviceId,state.certSha256,state.buildHash));
       } catch (Throwable t) {
         error.set(t);
       }
@@ -154,24 +154,24 @@ public class QPairApplication extends Application {
     worker.start();
     worker.join(20000);
     if (result.get() != null) {
-      if (!config.strict) QPairStore.cacheKey(base, result.get());
+      if (!state.strict) VMStore.cacheKey(base, result.get());
       return result.get();
     }
     String message = error.get() == null ? "NETWORK: key fetch timed out"
         : String.valueOf(error.get().getMessage());
-    if (message.startsWith("NETWORK:") && !config.strict) {
-      byte[] cached = QPairStore.cachedKey(base);
+    if (message.startsWith("NETWORK:") && !state.strict) {
+      byte[] cached = VMStore.cachedKey(base);
       if (cached != null) {
-        Log.w(TAG, "offline: using cached payload key (grace period)");
+        Log.w(TAG, "offline: using cached vm key (grace period)");
         return cached;
       }
     }
     throw new IllegalStateException(message);
   }
 
-  private List<File> decryptPayload(Context base, byte[] key) throws Exception {
-    String stamp = Crypto.sha256Hex(
-        (config.appId + "|" + config.payloadEntries).getBytes(StandardCharsets.UTF_8))
+  private List<File> decryptVm(Context base, byte[] key) throws Exception {
+    String stamp = VmDecryptor.sha256Hex(
+        (state.appId + "|" + state.vmEntries).getBytes(StandardCharsets.UTF_8))
         .substring(0, 16);
     File dir = new File(base.getCodeCacheDir(), "qpair/" + stamp);
     if (!dir.exists() && !dir.mkdirs()) {
@@ -185,17 +185,17 @@ public class QPairApplication extends Application {
     }
     List<File> out = new ArrayList<>();
     int index = 0;
-    for (String entry : config.payloadEntries) {
-      // entry = assets/qpair/payload/<name>.qdex ; AAD is the entry path.
+    for (String entry : state.vmEntries) {
+      // entry = assets/qpair/vm/<name>.bin ; AAD is the entry path.
       byte[] packed = readFromApks(apkPaths, entry);
       if (packed == null) {
-        throw new IllegalStateException("payload entry missing: " + entry);
+        throw new IllegalStateException("vm entry missing: " + entry);
       }
-      File dex = new File(dir, "payload" + index + ".dex");
-      byte[] plain = Crypto.decrypt(key, packed, entry);
+      File dex = new File(dir, "vm" + index + ".dex");
+      byte[] plain = VmDecryptor.decrypt(key, packed, entry);
       try {
         boolean same = dex.exists() && dex.length() == plain.length
-            && Crypto.sha256Hex(readFile(dex)).equals(Crypto.sha256Hex(plain));
+            && VmDecryptor.sha256Hex(readFile(dex)).equals(VmDecryptor.sha256Hex(plain));
         if (!same) {
           dex.setWritable(true);
           try (FileOutputStream fos = new FileOutputStream(dex)) {
@@ -205,7 +205,7 @@ public class QPairApplication extends Application {
         // Android 14+ refuses writable dynamically-loaded dex files.
         dex.setReadOnly();
       } finally {
-        Crypto.wipe(plain);
+        VmDecryptor.wipe(plain);
       }
       out.add(dex);
       index++;
@@ -244,7 +244,7 @@ public class QPairApplication extends Application {
   }
 
   private void createOriginalApplication(Context base, ClassLoader loader) throws Exception {
-    String name = config.originalApplication;
+    String name = state.originalApplication;
     if (name == null || name.isEmpty() || "android.app.Application".equals(name)) return;
     Class<?> clazz = Class.forName(name, true, loader);
     Application app = (Application) clazz.getDeclaredConstructor().newInstance();
@@ -342,7 +342,7 @@ public class QPairApplication extends Application {
     }
     // Hashed with the package name: the server binds activations to this
     // value without ever seeing a raw device identifier.
-    return SupabaseKeyClient.sha256Hex(context.getPackageName() + "|" + androidId);
+    return LicenseCheck.sha256Hex(context.getPackageName() + "|" + androidId);
   }
 
   private static String signingCertSha256(Context context) throws Exception {
@@ -360,8 +360,8 @@ public class QPairApplication extends Application {
       Signature[] legacy = info.signatures;
       signatures = legacy;
     }
-    if (signatures == null || signatures.length == 0) return "";
-    return Crypto.sha256Hex(signatures[0].toByteArray());
+    if (signatures == null || signatures.length != 1) return "";
+    return VmDecryptor.sha256Hex(signatures[0].toByteArray());
   }
 
   private static String installerPackage(Context context) {
@@ -407,12 +407,12 @@ public class QPairApplication extends Application {
  * License + offline key cache, encrypted with an AndroidKeyStore AES key.
  * Nothing secret is stored in plaintext SharedPreferences.
  */
-final class QPairStore {
+final class VMStore {
   private static final String PREFS = "qpair";
   private static final String ALIAS = "qpair_store";
   private static final long CACHE_TTL_MS = 72L * 60 * 60 * 1000;
 
-  private QPairStore() {}
+  private VMStore() {}
 
   static String license(Context context) {
     String stored = prefs(context).getString("license", null);
@@ -454,7 +454,7 @@ final class QPairStore {
     if (stored == null || System.currentTimeMillis() - at > CACHE_TTL_MS) return null;
     try {
       byte[] key = decrypt(Base64.decode(stored, Base64.NO_WRAP));
-      return key.length == Crypto.KEY_BYTES ? key : null;
+      return key.length == VmDecryptor.KEY_BYTES ? key : null;
     } catch (Exception e) {
       return null;
     }

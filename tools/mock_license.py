@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP_ID = os.environ.get("QPAIR_MOCK_APP_ID", "")
 LICENSE = os.environ.get("QPAIR_MOCK_LICENSE", "")
+EXPECTED_SIG = os.environ.get("QPAIR_MOCK_EXPECTED_SIG_HASH", "").lower()
 KEY_B64 = os.environ.get("QPAIR_MOCK_KEY_B64", "")
 PORT = int(os.environ.get("QPAIR_MOCK_PORT", "8765"))
 DEVICES: set[str] = set()
@@ -45,7 +46,7 @@ def wrap(app_id: str, license_key: str, device_id: str, share: bytes) -> dict:
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # keep CI logs readable, no secrets
-        print("mock-supabase:", fmt % args, flush=True)
+        print("mock-license:", fmt % args, flush=True)
 
     def _json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode()
@@ -84,6 +85,9 @@ class Handler(BaseHTTPRequestHandler):
         for h in (sig,build):
             if h and (len(h)!=64 or any(c not in "0123456789abcdef" for c in h.lower())):
                 self._json(401,{"message":"invalid license"}); return
+        if EXPECTED_SIG and sig.lower() != EXPECTED_SIG:
+            self._json(401, {"message": "invalid license"})
+            return
         if app_id != APP_ID or not hmac.compare_digest(license_key, LICENSE):
             self._json(401, {"message": "invalid license"})
             return
@@ -92,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"message": "mock key misconfigured"})
             return
         DEVICES.add(hashlib.sha256(device_id.encode()).hexdigest())
-        print(f"mock-supabase: activated app={app_id} "
+        print(f"mock-license: activated app={app_id} "
               f"platform={req.get('p_platform', '')} devices={len(DEVICES)}",
               flush=True)
         self._json(200, wrap(app_id, license_key, device_id, share))
@@ -101,5 +105,5 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if not APP_ID or not LICENSE or not KEY_B64:
         raise SystemExit("set QPAIR_MOCK_APP_ID, QPAIR_MOCK_LICENSE, QPAIR_MOCK_KEY_B64")
-    print(f"mock-supabase listening on mock host:{PORT} app={APP_ID}", flush=True)
+    print(f"mock-license listening on mock host:{PORT} app={APP_ID}", flush=True)
     ThreadingHTTPServer((os.environ.get("QPAIR_MOCK_HOST","127.0.0.1"),PORT), Handler).serve_forever()

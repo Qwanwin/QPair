@@ -12,19 +12,19 @@ import javax.crypto.spec.SecretKeySpec;
  * AES-256-GCM helpers shared by the packer and the Android runtime and the
  * Android stub. Wire format: 12-byte random IV || ciphertext || 16-byte tag.
  *
- * <p>Every payload entry is encrypted with additional authenticated data
+ * <p>Every vm entry is encrypted with additional authenticated data
  * (AAD) binding it to its entry name, so a ciphertext cannot be moved to a
  * different slot (another dex, another class, another app) without failing
- * authentication. The no-AAD overloads remain only for reading payloads
+ * authentication. The no-AAD overloads remain only for reading vms
  * produced by QPair v1.
  */
-public final class Crypto {
+public final class VmDecryptor {
   public static final int KEY_BYTES = 32;
   private static final int IV_BYTES = 12;
   private static final int TAG_BITS = 128;
   private static final SecureRandom RANDOM = new SecureRandom();
 
-  private Crypto() {}
+  private VmDecryptor() {}
 
   public static byte[] newKey() {
     byte[] key = new byte[KEY_BYTES];
