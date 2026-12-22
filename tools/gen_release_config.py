@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generate public release defaults for the packer JAR and Android runtime."""
+
 import os
 import pathlib
 import sys
@@ -29,11 +30,10 @@ def main() -> int:
         "activation_verify_key": os.environ.get(
             "QPAIR_ACTIVATION_VERIFY_KEY", defaults["activation_verify_key"]
         ).strip(),
-    }
+    }; config.update({k: defaults.get(k, "").strip() for k, v in list(config.items()) if not v}); missing = [k for k, v in config.items() if not v]; missing and sys.exit("release config missing required value(s): " + ", ".join(missing))
     out = pathlib.Path(sys.argv[2])
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("".join(f"{key}={value}\n" for key, value in config.items()),
-                   encoding="utf-8")
+    out.write_text("".join(f"{key}={value}\n" for key, value in config.items()), encoding="utf-8")
     return 0
 
 
