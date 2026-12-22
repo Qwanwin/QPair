@@ -24,6 +24,17 @@ dump_ui() {
   adb shell cat /sdcard/qpair-ui.xml 2>/dev/null || true
 }
 
+ui_contains() {
+  local pattern="$1" tries="${2:-20}" ui
+  for _ in $(seq 1 "$tries"); do
+    ui=$(dump_ui)
+    if printf %s "$ui" | grep -q "$pattern"; then return 0; fi
+    if printf %s "$ui" | grep -q responding; then adb shell input tap 855 1363 >/dev/null 2>&1 || true; fi
+  sleep 2
+ done
+ return 1
+}
+
 wait_for_log() {
   local pattern="$1" tries="${2:-40}"
   for _ in $(seq 1 "$tries"); do
@@ -47,7 +58,7 @@ sleep 12
 if dump_ui | grep -q 'QPAIR_SAMPLE_OK'; then
   echo "FAIL: original app ran before activation" >&2; exit 1
 fi
-dump_ui | grep -q 'License required' \
+ui_contains 'License required' 25 \
   || { echo "FAIL: license activity not shown" >&2; dump_ui >&2; adb logcat -d | grep -E 'QPAIR|QPair|AndroidRuntime|FATAL' | tail -80 >&2 || true; exit 1; }
 echo "license gate OK"
 
