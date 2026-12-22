@@ -28,7 +28,7 @@ fi
 python3 tools/gen_release_config.py config/release.properties \
   build/embedded/io/qpair/packer/release.properties
 
-# ---------- native state (Android origin) ----------
+grep -Eq '^supabase_url=.+' build/embedded/io/qpair/packer/release.properties; grep -Eq '^publishable_key=.+' build/embedded/io/qpair/packer/release.properties; grep -Eq '^activation_verify_key=.+' build/embedded/io/qpair/packer/release.properties # ---------- native state (Android origin) ----------
 if [ -n "${QPAIR_ANDROID_LICENSE_URL:-}" ]; then
   QPAIR_LICENSE_URL="$QPAIR_ANDROID_LICENSE_URL" python3 tools/gen_vm_header.py build/generated/android/vm_header.h
 else
