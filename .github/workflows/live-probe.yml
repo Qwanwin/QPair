@@ -18,24 +18,19 @@ jobs:
           print('cfg keys',sorted(cfg))
           base=cfg['supabase_url']+'/functions/v1/'
           key=cfg['publishable_key']
-          def post(fn,name,body,headers=None):
+          def post(name,body):
            h={'Content-Type':'application/json','apikey':key,'Authorization':'Bearer '+key}
-           if headers is not None:h=headers
-           req=urllib.request.Request(base+fn,data=json.dumps(body).encode(),headers=h,method='POST')
+           req=urllib.request.Request(base+'activate-license',data=json.dumps(body).encode(),headers=h,method='POST')
            try:
-            with urllib.request.urlopen(req,timeout=25) as r:print(name,r.status,r.read()[:500],flush=True)
-           except urllib.error.HTTPError as e:print(name,e.code,e.read()[:500],flush=True)
+            with urllib.request.urlopen(req,timeout=25) as r:print(name,r.status,r.read()[:600],flush=True)
+           except urllib.error.HTTPError as e:print(name,e.code,e.read()[:600],flush=True)
            except Exception as e:print(name,'ERR',repr(e),flush=True)
-          post('activate-license','act_empty',{})
-          post('activate-license','act_noauth',{},{'Content-Type':'application/json'})
-          post('activate-license','act_badkey',{},{'Content-Type':'application/json','apikey':'bad','Authorization':'Bearer bad'})
-          post('register-build','reg_empty',{})
           subprocess.run('openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /tmp/k.pem 2>/dev/null && openssl pkey -in /tmp/k.pem -pubout -outform DER -out /tmp/k.der 2>/dev/null',shell=True,check=True)
           spki=open('/tmp/k.der','rb').read()
-          b64=lambda b:base64.urlsafe_b64encode(b).decode().rstrip('=')
-          body={'appId':str(uuid.uuid4()),'buildId':str(uuid.uuid4()),'buildHash':'cd'*32,'packageName':'io.qpair.sample','certSha256':'ab'*32,'deviceId':'ef'*16,'devicePublicKey':b64(spki),'nonce':b64(os.urandom(24)),'timestamp':int(time.time()*1000)}
-          print('body fields',sorted(body))
-          post('activate-license','act_fakebuild',body)
-          body['buildId']='33e96f49-48a8-4ad5-a55f-7483d498e6fa';body['nonce']=b64(os.urandom(24));body['timestamp']=int(time.time()*1000)
-          post('activate-license','act_realbuild_wrong',body)
+          b64u=lambda b:base64.urlsafe_b64encode(b).decode().rstrip('=')
+          def body(build):
+           return {'appId':cfg.get('app_id',str(uuid.uuid4())),'buildId':build,'buildHash':'cd'*32,'packageName':'io.qpair.sample','certSha256':'ab'*32,'deviceId':'ef'*32,'devicePublicKey':base64.b64encode(spki).decode(),'nonce':b64u(os.urandom(24)),'timestamp':int(time.time())}
+          print('app_id in cfg','app_id' in cfg)
+          post('exact_fakebuild',body(str(uuid.uuid4())))
+          post('exact_realbuild_wrong',body('33e96f49-48a8-4ad5-a55f-7483d498e6fa'))
           PY
