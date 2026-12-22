@@ -1,6 +1,6 @@
 package io.qpair.packer;
 
-import io.qpair.core.VmDecryptor;
+import io.qpair.core.QpairCrypto;
 import java.io.InputStream;
 import java.nio.file.*;
 import java.util.*;
@@ -27,7 +27,7 @@ public final class Main {
 
         AndroidPacker.Options o = new AndroidPacker.Options();
         o.input = input;
-        o.output = packOutput; o.nativeLink = !opts.containsKey("no-native-link");
+        o.output = packOutput; o.nativeLink = !opts.containsKey("no-native-link"); o.methodVm = !opts.containsKey("no-method-vm"); o.serverVm = opts.containsKey("server-vm");
         o.appId = appId;
         o.stubDex = stubDex(opts);
         o.nativeDir = nativeDir(opts);
@@ -50,7 +50,7 @@ public final class Main {
         if (appId.isEmpty()) appId = result.packageName;
 
         String license = "QPAIR-" + Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(VmDecryptor.randomBytes(18));
+                .encodeToString(QpairCrypto.randomBytes(18));
         System.out.println();
         System.out.println("Register server-side (license/schema.sql):");
         System.out.println("  app_id      = " + appId);
@@ -117,7 +117,7 @@ public final class Main {
 
     private static Map<String, String> parseArgs(String[] args) {
         Map<String, String> opts = new LinkedHashMap<>();
-        Set<String> flags = Set.of("help", "debug-sign", "no-sign", "strict", "apks", "no-native-link");
+        Set<String> flags = Set.of("help", "debug-sign", "no-sign", "strict", "apks", "no-native-link", "no-method-vm", "server-vm");
         Map<String, String> aliases = Map.of(
                 "f", "input", "file", "input", "o", "output", "h", "help");
         for (int i = 0; i < args.length; i++) {

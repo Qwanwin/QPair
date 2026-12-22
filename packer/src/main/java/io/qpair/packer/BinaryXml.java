@@ -22,13 +22,13 @@ import java.util.Map;
  */
 final class BinaryXml {
   static final String ANDROID_NS = "http://schemas.android.com/apk/res/android";
-  static final String STUB_APPLICATION = "io.qpair.core.KeyImportApplication";
-  static final String STARTUP_ACTIVITY = "io.qpair.core.StartupActivity";
-  static final String LICENSE_ACTIVITY = "io.qpair.core.LicenseActivity";
-  static final String PROVIDER_PROXY = "io.qpair.core.KeyImportReplacementProvider";
-    static final String KEY_IMPORT_ACTIVITY = "io.qpair.core.KeyImportActivity";
-    static final String KEY_IMPORT_SERVICE = "io.qpair.core.KeyImportService";
-    static final String APP_COMPONENT_FACTORY = "io.qpair.core.KeyImportAppComponentFactory";
+  static final String STUB_APPLICATION = "io.qpair.core.Qpair";
+  static final String STARTUP_ACTIVITY = "io.qpair.core.QpairActivity";
+  static final String LICENSE_ACTIVITY = "io.qpair.core.QpairGateActivity2";
+  static final String PROVIDER_PROXY = "io.qpair.core.QpairProvider";
+    static final String KEY_IMPORT_ACTIVITY = "io.qpair.core.QpairGateActivity";
+    static final String KEY_IMPORT_SERVICE = "io.qpair.core.QpairService";
+    static final String APP_COMPONENT_FACTORY = "io.qpair.core.QpairFactory";
 
   private static final int TYPE_STRING_POOL = 0x0001;
   private static final int TYPE_RESOURCE_MAP = 0x0180;
@@ -352,7 +352,7 @@ final class BinaryXml {
     int applicationIndex = -1;
     int manifestIndex = -1;
     boolean hasInternet = false;
-    boolean hasLicenseActivity = false;
+    boolean hasQpairGateActivity2 = false;
     for (int i = 0; i < nodes.size(); i++) {
       Node n = nodes.get(i);
       if (n.type != TYPE_START_ELEMENT) continue;
@@ -372,7 +372,7 @@ final class BinaryXml {
           break;
         case "activity":
           if (LICENSE_ACTIVITY.equals(expandClass(r.packageName, n.androidAttr("name")))) {
-            hasLicenseActivity = true;
+            hasQpairGateActivity2 = true;
           }
           break;
         default:
@@ -382,7 +382,7 @@ final class BinaryXml {
     if (application == null) {
       throw new IllegalArgumentException("manifest has no <application> element");
     }
-    if (STUB_APPLICATION.equals(r.originalApplication) || hasLicenseActivity) {
+    if (STUB_APPLICATION.equals(r.originalApplication) || hasQpairGateActivity2) {
       throw new IllegalArgumentException("APK is already QPair-packed");
     }
 
@@ -426,7 +426,7 @@ final class BinaryXml {
         inserted.add(endElement("activity"));
         inserted.add(startElement("service", Attr.string(ANDROID_NS, "name", KEY_IMPORT_SERVICE), Attr.bool(ANDROID_NS, "exported", false)));
         inserted.add(endElement("service"));
-        inserted.add(startElement("provider", Attr.string(ANDROID_NS, "name", PROVIDER_PROXY), Attr.bool(ANDROID_NS, "exported", false), Attr.string(ANDROID_NS, "authorities", r.packageName + ".io.qpair.core.KeyImportReplacementProvider"), Attr.integer(ANDROID_NS, "initOrder", Integer.MAX_VALUE)));
+        inserted.add(startElement("provider", Attr.string(ANDROID_NS, "name", PROVIDER_PROXY), Attr.bool(ANDROID_NS, "exported", false), Attr.string(ANDROID_NS, "authorities", r.packageName + ".io.qpair.core.QpairProvider"), Attr.integer(ANDROID_NS, "initOrder", Integer.MAX_VALUE)));
         inserted.add(endElement("provider"));
         nodes.addAll(insertAt, inserted);
 

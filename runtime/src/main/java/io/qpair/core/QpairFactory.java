@@ -9,13 +9,13 @@ import android.content.ContentProvider;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 
-public final class KeyImportAppComponentFactory extends AppComponentFactory {
+public final class QpairFactory extends AppComponentFactory {
     private AppComponentFactory delegate;
     private boolean delegateTried;
 
     private AppComponentFactory delegate() {
         if (delegateTried) return delegate;
-        SignatureCheck state = KeyImportApplication.state;
+        QpairState state = Qpair.state;
         if (state == null) return null;
         delegateTried = true;
         String name = state.originalAppComponentFactory;

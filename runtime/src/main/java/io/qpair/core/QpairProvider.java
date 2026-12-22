@@ -17,8 +17,8 @@ import android.util.Log;
  * state. Once the vm is loaded the proxy creates and delegates to
  * the real provider; before activation it answers with empty results.
  */
-public class KeyImportReplacementProvider extends ContentProvider {
-  private static final java.util.List<KeyImportReplacementProvider> INSTANCES = java.util.Collections.synchronizedList(new java.util.ArrayList<KeyImportReplacementProvider>()); private ContentProvider delegate; static void initDelegates() { java.util.List<KeyImportReplacementProvider> copy; synchronized (INSTANCES) { copy = new java.util.ArrayList<>(INSTANCES); } for (KeyImportReplacementProvider p : copy) p.delegate(); }
+public class QpairProvider extends ContentProvider {
+  private static final java.util.List<QpairProvider> INSTANCES = java.util.Collections.synchronizedList(new java.util.ArrayList<QpairProvider>()); private ContentProvider delegate; static void initDelegates() { java.util.List<QpairProvider> copy; synchronized (INSTANCES) { copy = new java.util.ArrayList<>(INSTANCES); } for (QpairProvider p : copy) p.delegate(); }
   private ProviderInfo info;
 
   @Override
@@ -29,12 +29,12 @@ public class KeyImportReplacementProvider extends ContentProvider {
 
   private synchronized ContentProvider delegate() {
     if (delegate != null) return delegate;
-    if (!KeyImportApplication.vmReady || KeyImportApplication.state == null
-        || KeyImportApplication.vmClassLoader == null || info == null) {
+    if (!Qpair.vmReady || Qpair.state == null
+        || Qpair.vmClassLoader == null || info == null) {
       return null;
     }
     String original = null;
-    for (String spec : KeyImportApplication.state.providerSpecs) {
+    for (String spec : Qpair.state.providerSpecs) {
       int sep = spec.indexOf('|');
       if (sep > 0 && spec.substring(0, sep).equals(info.authority)) {
         original = spec.substring(sep + 1);
@@ -46,7 +46,7 @@ public class KeyImportReplacementProvider extends ContentProvider {
       return null;
     }
     try {
-      Class<?> clazz = Class.forName(original, true, KeyImportApplication.vmClassLoader);
+      Class<?> clazz = Class.forName(original, true, Qpair.vmClassLoader);
       ContentProvider provider =
           (ContentProvider) clazz.getDeclaredConstructor().newInstance();
       ProviderInfo copy = new ProviderInfo(info);

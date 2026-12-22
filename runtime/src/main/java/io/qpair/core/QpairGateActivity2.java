@@ -20,7 +20,7 @@ import android.widget.TextView;
  * stores it KeyStore-encrypted and restarts the process, so the full
  * PairIP-style stub flow runs again from {@code attachBaseContext}.
  */
-public final class LicenseActivity extends Activity {
+public final class QpairGateActivity2 extends Activity {
   public static final String EXTRA_ERROR = "io.qpair.ERROR";
   /** Test hook: only honored when the app is debuggable (emulator VM test). */
   public static final String EXTRA_TEST_LICENSE = "qpair_license";
@@ -74,8 +74,8 @@ public final class LicenseActivity extends Activity {
     setContentView(root);
   }
 
-  private void activateAndLaunch() { new Thread(() -> { boolean ok = KeyImportApplication.retryUnlock(this); runOnUiThread(() -> { if (ok) { Intent launch = new Intent(this, StartupActivity.class); launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK); startActivity(launch); } else { Intent license = new Intent(this, LicenseActivity.class); license.putExtra(EXTRA_ERROR, KeyImportApplication.failureMessage); startActivity(license); } finish(); }); }).start(); } private void restartApp() {
-    Intent launch = new Intent(this, StartupActivity.class);
+  private void activateAndLaunch() { new Thread(() -> { boolean ok = Qpair.retryUnlock(this); runOnUiThread(() -> { if (ok) { Intent launch = new Intent(this, QpairActivity.class); launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK); startActivity(launch); } else { Intent license = new Intent(this, QpairGateActivity2.class); license.putExtra(EXTRA_ERROR, Qpair.failureMessage); startActivity(license); } finish(); }); }).start(); } private void restartApp() {
+    Intent launch = new Intent(this, QpairActivity.class);
     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
     PendingIntent pending = PendingIntent.getActivity(this, 0x5150, launch,
         PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);

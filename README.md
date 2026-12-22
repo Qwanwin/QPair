@@ -16,8 +16,8 @@ server response alone, can decrypt the app.
 packer:  classes*.dex (base + splits) --AES-256-GCM--> assets/qpair/payload/*.qdex
          stub dex -> classes.dex, lib/<abi>/libqpair_native.so (share patched in)
          binary manifest rewrite: Application -> QPairApplication,
-           launcher -> QPairStartupActivity, providers -> QPairProviderProxy,
-           + QPairLicenseActivity, + INTERNET permission
+           launcher -> QPairQpairActivity, providers -> QPairProviderProxy,
+           + QPairQpairGateActivity2, + INTERNET permission
          signed config (ECDSA) pins package, original classes, cert SHA-256
          strip old signature -> zipalign -> apksigner (your keystore)
 
@@ -29,8 +29,8 @@ runtime: QPairApplication.attachBaseContext
            payload key = server share XOR native share
            decrypt dex -> code cache (read-only) -> DexClassLoader
            swap LoadedApk.mClassLoader, create original Application
-         QPairStartupActivity -> original launcher
-         (no/invalid license -> QPairLicenseActivity, like PairIP)
+         QPairQpairActivity -> original launcher
+         (no/invalid license -> QPairQpairGateActivity2, like PairIP)
 ```
 
 ## Layout

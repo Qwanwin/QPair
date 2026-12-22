@@ -28,17 +28,17 @@ def main():
     for name, data in jar.items():
         check_clean("qpair.jar:" + name, data)
     dex = jar["io/qpair/core/classes.dex"]
-    for cls in [b"KeyImportApplication", b"KeyImportAppComponentFactory", b"KeyImportActivity", b"KeyImportService", b"KeyImportReplacementProvider", b"LicenseActivity", b"StartupActivity", b"VMRunner", b"LicenseClient", b"LicenseCheck", b"SignatureCheck", b"VmDecryptor"]:
+    for cls in [b"Qpair", b"QpairFactory", b"QpairGateActivity", b"QpairService", b"QpairProvider", b"QpairGateActivity2", b"QpairActivity", b"QpairRunner", b"QpairClient", b"QpairGate", b"QpairState", b"QpairCrypto"]:
         if cls not in dex: fail(f"stub dex missing class {cls.decode()}")
-    for old in [b"Crypto", b"QPairApplication", b"QPairLicenseActivity", b"QPairStartupActivity", b"QPairProviderProxy"]:
+    for old in [b"Crypto", b"QPairApplication", b"QPairQpairGateActivity2", b"QPairQpairActivity", b"QPairProviderProxy"]:
         if old in dex: fail(f"stub dex still contains {old.decode()}")
-    print("[verify] stub dex classes: io.qpair.core KeyImport*/License*/VMRunner/SignatureCheck/VmDecryptor")
+    print("[verify] stub dex classes: io.qpair.core KeyImport*/License*/QpairRunner/QpairState/QpairCrypto")
     apk = read_zip(apk_path)
-    for required in ["classes.dex", "AndroidManifest.xml", "assets/qpair/vm.properties", "assets/qpair/vm.pub", "assets/qpair/vm.sig", "lib/arm64-v8a/libqpair.so", "lib/armeabi-v7a/libqpair.so"]:
+    for required in ["classes.dex", "AndroidManifest.xml", "assets/qpair/qp.properties", "assets/qpair/vm.pub", "assets/qpair/vm.sig", "lib/arm64-v8a/libqpair.so", "lib/armeabi-v7a/libqpair.so"]:
         if required not in apk: fail(f"protected apk missing {required}")
     if b"QPAIR_SAMPLE_OK" in apk["classes.dex"]: fail("protected apk classes.dex contains plaintext sample")
     manifest = apk["AndroidManifest.xml"]
-    for marker in ["KeyImportApplication", "KeyImportAppComponentFactory", "KeyImportActivity", "KeyImportService", "KeyImportReplacementProvider", "LicenseActivity", "appComponentFactory", "io.qpair.core.KeyImportReplacementProvider"]:
+    for marker in ["Qpair", "QpairFactory", "QpairGateActivity", "QpairService", "QpairProvider", "QpairGateActivity2", "appComponentFactory", "io.qpair.core.QpairProvider"]:
         if marker.encode() not in manifest and marker.encode("utf-16le") not in manifest:
             fail(f"protected manifest missing {marker}")
     for name, data in apk.items():

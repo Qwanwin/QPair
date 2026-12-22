@@ -18,13 +18,13 @@ import javax.crypto.spec.SecretKeySpec;
  * authentication. The no-AAD overloads remain only for reading vms
  * produced by QPair v1.
  */
-public final class VmDecryptor {
+public final class QpairCrypto {
   public static final int KEY_BYTES = 32;
   private static final int IV_BYTES = 12;
   private static final int TAG_BITS = 128;
   private static final SecureRandom RANDOM = new SecureRandom();
 
-  private VmDecryptor() {}
+  private QpairCrypto() {}
 
   public static byte[] newKey() {
     byte[] key = new byte[KEY_BYTES];

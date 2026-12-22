@@ -15,14 +15,14 @@ import java.security.MessageDigest;
  * {@code CONFIG:} the build has no License link baked in. Only network
  * failures are retried (with backoff); a rejected license is final.
  */
-public final class LicenseCheck {
-  private LicenseCheck() {}
+public final class QpairGate {
+  private QpairGate() {}
 
   public static byte[] resolveKey(String appId, String license, String deviceId, String sig, String build) {
     if (license == null || license.trim().isEmpty()) {
       throw new IllegalStateException("LICENSE: no license key provided");
     }
-    if (!VMRunner.check()) {
+    if (!QpairRunner.check()) {
       throw new IllegalStateException(
           "VM: no license link; rebuild"
               + "VM: no license link; rebuild");
@@ -31,10 +31,10 @@ public final class LicenseCheck {
     String lastError = "NETWORK: key fetch failed";
     for (long delay : backoffMs) {
       if (delay > 0) sleep(delay);
-      byte[] key = VMRunner.fetchKey(appId,license.trim(),deviceId,sig,build);
-      if (key != null && key.length == VmDecryptor.KEY_BYTES) return key;
-      if (key != null) VmDecryptor.wipe(key);
-      lastError = VMRunner.lastError();
+      byte[] key = QpairRunner.fetchKey(appId,license.trim(),deviceId,sig,build);
+      if (key != null && key.length == QpairCrypto.KEY_BYTES) return key;
+      if (key != null) QpairCrypto.wipe(key);
+      lastError = QpairRunner.lastError();
       if (!lastError.startsWith("NETWORK:")) break; // license/state: no retry
     }
     throw new IllegalStateException(lastError);

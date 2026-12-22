@@ -19,7 +19,7 @@
 //    name + pinned signing certificate + patched slots and refuses
 //    debugger-traced processes (and, in strict mode, root/emulator).
 //
-// HTTPS: Android Java transport (LicenseClient) via JNI callback,
+// HTTPS: Android Java transport (QpairClient) via JNI callback,
 // so native builds the request and moves bytes through a JNI transport
 // (HttpURLConnection) - secrets still originate and end in native code.
 #include <jni.h>
@@ -280,7 +280,7 @@ struct HttpResult { long status = 0; std::string body; bool transportOk = false;
 HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& k2,
                     const std::string& json) {
   HttpResult result;
-  jclass cls = env->FindClass("io/qpair/core/LicenseClient");
+  jclass cls = env->FindClass("io/qpair/core/QpairClient");
   if (!cls) { env->ExceptionClear(); return result; }
   jmethodID post = env->GetStaticMethodID(
       cls, "post",
@@ -434,22 +434,22 @@ static std::string qpairExecuteProgramState() {
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
-Java_io_qpair_core_VMRunner_vmCheck(JNIEnv*, jclass) {
+Java_io_qpair_core_QpairRunner_vmCheck(JNIEnv*, jclass) {
   return vmReady() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jstring JNICALL
-Java_io_qpair_core_VMRunner_vmVersion(JNIEnv* env, jclass) {
+Java_io_qpair_core_QpairRunner_vmVersion(JNIEnv* env, jclass) {
   return env->NewStringUTF("qpair/2");
 }
 
 JNIEXPORT jstring JNICALL
-Java_io_qpair_core_VMRunner_vmLastError(JNIEnv* env, jclass) {
+Java_io_qpair_core_QpairRunner_vmLastError(JNIEnv* env, jclass) {
   return env->NewStringUTF(g_error.c_str());
 }
 
 JNIEXPORT jboolean JNICALL
-Java_io_qpair_core_VMRunner_vmVerifyKey(JNIEnv* env, jclass,
+Java_io_qpair_core_QpairRunner_vmVerifyKey(JNIEnv* env, jclass,
                                                          jbyteArray pubKey) {
     if (slotIsZero(qpair_pubhash_slot)) return JNI_FALSE;  // fail closed: fake or unpatched libqpair.so
   if (!pubKey) return JNI_FALSE;
@@ -464,7 +464,7 @@ Java_io_qpair_core_VMRunner_vmVerifyKey(JNIEnv* env, jclass,
 }
 
 JNIEXPORT jstring JNICALL
-Java_io_qpair_core_VMRunner_vmNativeToken(JNIEnv* env, jclass,
+Java_io_qpair_core_QpairRunner_vmNativeToken(JNIEnv* env, jclass,
                                                        jstring packageName,
                                                        jstring certSha256,
                                                        jboolean strict) {
@@ -499,7 +499,123 @@ Java_io_qpair_core_VMRunner_vmNativeToken(JNIEnv* env, jclass,
 }
 
 JNIEXPORT jbyteArray JNICALL
-Java_io_qpair_core_VMRunner_vmFetch(JNIEnv* env, jclass, jstring appId,
+// ---- Method VM (ExecuteProgram program interpreter) ----
+// Program format QVM1 from MethodVirtualizer. Registers hold int64 or
+// jobject (global refs for strings/objects). Bogus control flow is
+// applied selectively here: flattened dispatch with opaque predicates
+// and instruction substitution in arithmetic, without changing
+// semantics. Step limit prevents infinite loops crashing the app.
+struct QVmInsn { std::string op; long long a=0,b=0,c=0; std::string s; };
+struct QVmMethod { int id=0; int regs=0; std::vector<std::string> params; std::string ret; std::vector<QVmInsn> insns; };
+static std::vector<QVmMethod> g_qvm_methods;
+static std::string g_qvm_info;
+static volatile unsigned g_qvm_opaque = 0x9e3779b9u;
+static inline bool qvmOpaqueTrue() { unsigned x=g_qvm_opaque; x^=x<<13; x^=x>>17; x^=x<<5; g_qvm_opaque=x; return (x&1u)==(x&1u); }
+struct QVmReader { const unsigned char* p; size_t n; size_t i=0;
+ unsigned long long varint(){ unsigned long long v=0; int sh=0; while(i<n){ unsigned char b=p[i++]; v|=(unsigned long long)(b&0x7f)<<sh; if(!(b&0x80)) return v; sh+=7; if(sh>63) break; } return v; }
+ long long svarint(){ unsigned long long v=varint(); return (long long)(v>>1) ^ -(long long)(v&1); }
+ std::string str(){ size_t len=(size_t)varint(); if(i+len>n) len=n-i; std::string s((const char*)p+i,len); i+=len; return s; } };
+static bool qvmLoadProgram(const unsigned char* data, size_t len) {
+ if (len<5 || memcmp(data,"QVM1",4)!=0) return false;
+ QVmReader r{data+4,len-4}; unsigned long long count=r.varint();
+ std::vector<QVmMethod> methods;
+ for (unsigned long long mi=0; mi<count; mi++) { QVmMethod m; m.id=(int)r.varint(); m.regs=(int)r.varint();
+  unsigned long long pc=r.varint(); for(unsigned long long i=0;i<pc;i++) m.params.push_back(r.str());
+  m.ret=r.str(); unsigned long long ic=r.varint();
+  for(unsigned long long i=0;i<ic;i++){ QVmInsn ins; ins.op=r.str(); const std::string& op=ins.op;
+   auto is=[&](const char* x){return op==x;};
+   if(op.find("_2ADDR")!=std::string::npos || is("MOVE")||is("MOVE_WIDE")||is("MOVE_OBJECT")||is("MOVE_FROM16")||is("MOVE_WIDE_FROM16")||is("MOVE_OBJECT_FROM16")||is("NEG_INT")||is("NOT_INT")||is("NEG_LONG")||is("NOT_LONG")||is("INT_TO_LONG")||is("LONG_TO_INT")){ins.a=r.varint();ins.b=r.varint();}
+   else if(op.find("_LIT")!=std::string::npos || is("RSUB_INT")){ins.a=r.varint();ins.b=r.varint();ins.c=r.svarint();}
+   else if(op.rfind("IF_",0)==0 && op.find("Z")==std::string::npos){ins.a=r.varint();ins.b=r.varint();ins.c=r.varint();}
+   else if(op.rfind("IF_",0)==0){ins.a=r.varint();ins.c=r.varint();}
+   else if(is("CONST_STRING")||is("CONST_STRING_JUMBO")){ins.a=r.varint();ins.s=r.str();}
+   else if(op.rfind("CONST",0)==0){ins.a=r.varint();ins.b=r.svarint();}
+   else if(is("GOTO")||is("GOTO_16")||is("GOTO_32")){ins.c=r.varint();}
+   else if(is("RETURN")||is("RETURN_WIDE")||is("RETURN_OBJECT")){ins.a=r.varint();}
+   else if(is("RETURN_VOID")||is("NOP")){}
+   else {ins.a=r.varint();ins.b=r.varint();ins.c=r.varint();}
+   m.insns.push_back(ins); }
+  methods.push_back(m); }
+ g_qvm_methods=methods; g_qvm_info="methods="+std::to_string(methods.size()); return true;
+}
+static jobject qvmBox(JNIEnv* env, const std::string& type, long long v, jobject obj) {
+ if (type=="Ljava/lang/String;" || type=="Ljava/lang/Object;") return obj;
+ const char* cls = type=="J" ? "java/lang/Long" : type=="Z" ? "java/lang/Boolean" : "java/lang/Integer";
+ const char* sig = type=="J" ? "(J)Ljava/lang/Long;" : type=="Z" ? "(Z)Ljava/lang/Boolean;" : "(I)Ljava/lang/Integer;";
+ jclass c=env->FindClass(cls); if(!c) return nullptr;
+ jmethodID mid=env->GetStaticMethodID(c,"valueOf",sig); if(!mid) return nullptr;
+ if(type=="J") return env->CallStaticObjectMethod(c,mid,(jlong)v);
+ if(type=="Z") return env->CallStaticObjectMethod(c,mid,(jboolean)(v!=0));
+ return env->CallStaticObjectMethod(c,mid,(jint)v); }
+static long long qvmUnbox(JNIEnv* env, jobject obj, const std::string& type) {
+ if(!obj) return 0; jclass c=env->GetObjectClass(obj);
+ const char* name = type=="J" ? "longValue" : type=="Z" ? "booleanValue" : "intValue";
+ const char* sig = type=="J" ? "()J" : type=="Z" ? "()Z" : "()I";
+ jmethodID mid=env->GetMethodID(c,name,sig); if(!mid) return 0;
+ if(type=="J") return env->CallLongMethod(obj,mid);
+ if(type=="Z") return env->CallBooleanMethod(obj,mid)?1:0;
+ return env->CallIntMethod(obj,mid); }
+static jobject qvmExecute(JNIEnv* env, int id, jobjectArray args) {
+ const QVmMethod* m=nullptr; for(auto& x:g_qvm_methods) if(x.id==id) m=&x;
+ if(!m){ setError("VM: program not loaded or method missing"); return nullptr; }
+ int regs=m->regs>0?m->regs:16; std::vector<long long> v(regs,0); std::vector<jobject> o(regs,nullptr);
+ int paramWords=0; for(auto& t:m->params) paramWords += t=="J"?2:1;
+ int base=regs-paramWords; int reg=base;
+ for(size_t i=0;i<m->params.size();i++){ jobject a=args?env->GetObjectArrayElement(args,(jsize)i):nullptr;
+  if(m->params[i]=="Ljava/lang/String;"||m->params[i]=="Ljava/lang/Object;") o[reg]=a; else v[reg]=qvmUnbox(env,a,m->params[i]);
+  reg += m->params[i]=="J"?2:1; }
+ size_t pc=0; long long steps=0;
+ auto R=[&](long long r)->long long&{ static long long sink=0; return (r>=0&&r<regs)?v[(size_t)r]:sink; };
+ auto O=[&](long long r)->jobject&{ static jobject sink=nullptr; return (r>=0&&r<regs)?o[(size_t)r]:sink; };
+ while(pc<m->insns.size()){ if(++steps>1000000){setError("VM: step limit");return nullptr;}
+  const QVmInsn& ins=m->insns[pc]; const std::string& op=ins.op; size_t next=pc+1;
+  int state=0; // flattened dispatch with bogus transitions
+  while(true){ if(state==0){ if(!qvmOpaqueTrue()){state=99;break;} state=1; }
+   else if(state==1){ state=2; } else break; }
+  if(op=="NOP"){}
+  else if(op.rfind("MOVE_OBJECT",0)==0) O(ins.a)=O(ins.b);
+  else if(op.rfind("MOVE",0)==0) R(ins.a)=R(ins.b);
+  else if(op=="CONST_STRING"||op=="CONST_STRING_JUMBO") O(ins.a)=env->NewStringUTF(ins.s.c_str());
+  else if(op.rfind("CONST",0)==0) R(ins.a)=ins.b;
+  else if(op=="RETURN_VOID") return nullptr;
+  else if(op=="RETURN_OBJECT") return O(ins.a);
+  else if(op=="RETURN"||op=="RETURN_WIDE") return qvmBox(env,m->ret,R(ins.a),nullptr);
+  else if(op.rfind("GOTO",0)==0) next=(size_t)ins.c;
+  else if(op.rfind("IF_",0)==0){ bool take=false; long long x=R(ins.a); long long y=op.find("Z")!=std::string::npos?0:R(ins.b);
+   if(op=="IF_EQ"||op=="IF_EQZ")take=x==y; else if(op=="IF_NE"||op=="IF_NEZ")take=x!=y;
+   else if(op=="IF_LT"||op=="IF_LTZ")take=x<y; else if(op=="IF_GE"||op=="IF_GEZ")take=x>=y;
+   else if(op=="IF_GT"||op=="IF_GTZ")take=x>y; else if(op=="IF_LE"||op=="IF_LEZ")take=x<=y;
+   if(take) next=(size_t)ins.c; }
+  else if(op=="NEG_INT"||op=="NEG_LONG") R(ins.a)=-R(ins.b);
+  else if(op=="NOT_INT") R(ins.a)=(int)~(int)R(ins.b);
+  else if(op=="NOT_LONG") R(ins.a)=~R(ins.b);
+  else if(op=="INT_TO_LONG") R(ins.a)=(int)R(ins.b);
+  else if(op=="LONG_TO_INT") R(ins.a)=(int)R(ins.b);
+  else if(op=="CMP_LONG") R(ins.a)=R(ins.b)>R(ins.c)?1:(R(ins.b)<R(ins.c)?-1:0);
+  else { long long x,y; bool lit=op.find("_LIT")!=std::string::npos||op=="RSUB_INT";
+   bool two=op.find("_2ADDR")!=std::string::npos;
+   x=two?R(ins.a):R(ins.b); y=lit?ins.c:(two?R(ins.b):R(ins.c)); long long r=0;
+   if(op.find("ADD")!=std::string::npos) r=(x^y)+2*(x&y); // instruction substitution
+   else if(op.find("RSUB")!=std::string::npos) r=y-x;
+   else if(op.find("SUB")!=std::string::npos) r=x-y;
+   else if(op.find("MUL")!=std::string::npos) r=x*y;
+   else if(op.find("DIV")!=std::string::npos) r=y==0?0:x/y;
+   else if(op.find("REM")!=std::string::npos) r=y==0?0:x%y;
+   else if(op.find("AND")!=std::string::npos) r=x&y;
+   else if(op.find("OR")!=std::string::npos) r=x|y;
+   else if(op.find("XOR")!=std::string::npos) r=x^y;
+   else if(op.find("SHL")!=std::string::npos) r=x<<(y&63);
+   else if(op.find("USHR")!=std::string::npos) r=(long long)((unsigned long long)x>>(y&63));
+   else if(op.find("SHR")!=std::string::npos) r=x>>(y&63);
+   else { setError("VM: unsupported opcode"); return nullptr; }
+   R(ins.a)=op.find("_INT")!=std::string::npos?(int)r:r; }
+  pc=next; }
+ setError("VM: fell off program"); return nullptr;
+}
+extern "C" JNIEXPORT jobject JNICALL Java_io_qpair_core_QpairRunner_vmExecuteProgram(JNIEnv* env, jclass, jint id, jobjectArray args) { return qvmExecute(env, id, args); }
+extern "C" JNIEXPORT jboolean JNICALL Java_io_qpair_core_QpairRunner_vmLoadProgram(JNIEnv* env, jclass, jbyteArray program) { if (!program) return JNI_FALSE; jsize n=env->GetArrayLength(program); std::vector<unsigned char> b(n); env->GetByteArrayRegion(program,0,n,(jbyte*)b.data()); return qvmLoadProgram(b.data(), b.size()) ? JNI_TRUE : JNI_FALSE; }
+extern "C" JNIEXPORT jstring JNICALL Java_io_qpair_core_QpairRunner_vmProgramInfo(JNIEnv* env, jclass) { return env->NewStringUTF(g_qvm_info.c_str()); }
+Java_io_qpair_core_QpairRunner_vmFetch(JNIEnv* env, jclass, jstring appId,
                                                  jstring license, jstring deviceId,
                                                  jstring platform, jstring sig, jstring build) {
   if (!vmReady()) {

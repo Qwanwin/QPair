@@ -1,9 +1,9 @@
 package io.qpair.core;
 
 /** JNI bridge to libqpair.so. ARM Android only (arm64-v8a / armeabi-v7a). */
-public final class VMRunner {
+public final class QpairRunner {
     private static boolean loaded;
-    private VMRunner() {}
+    private QpairRunner() {}
 
     public static String platform() {
         String arch = System.getProperty("os.arch", "");
@@ -71,7 +71,7 @@ public final class VMRunner {
         certSha256 == null ? "" : certSha256, strict);
   }
 
-  private static native boolean vmCheck();
+  public static Object invoke(int id, Object[] args) { ensureLoaded(); return vmExecuteProgram(id, args); } public static boolean loadProgram(byte[] program) { ensureLoaded(); return vmLoadProgram(program); } public static String lastProgramInfo() { ensureLoaded(); return vmProgramInfo(); } private static native boolean vmCheck(); private static native Object vmExecuteProgram(int id, Object[] args); private static native boolean vmLoadProgram(byte[] program); private static native String vmProgramInfo();
   private static native String vmVersion();
   private static native byte[] vmFetch(String appId, String license, String deviceId,
       String platform, String sig, String build);

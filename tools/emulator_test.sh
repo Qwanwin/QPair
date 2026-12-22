@@ -53,7 +53,7 @@ adb shell pm clear "$PKG" >/dev/null
 adb logcat -c
 
 echo "== first launch must show the license gate, not the app =="
-adb shell am start -n "$PKG/io.qpair.core.StartupActivity"
+adb shell am start -n "$PKG/io.qpair.core.QpairActivity"
 sleep 12
 if dump_ui | grep -q 'QPAIR_SAMPLE_OK'; then
   echo "FAIL: original app ran before activation" >&2; exit 1
@@ -64,7 +64,7 @@ echo "license gate OK"
 
 echo "== wrong license must not activate =="
 adb logcat -c
-adb shell am start -n "$PKG/io.qpair.core.StartupActivity" \
+adb shell am start -n "$PKG/io.qpair.core.QpairActivity" \
   --es qpair_license QPAIR-wrong-license-for-test
 sleep 6
 if adb logcat -d | grep -q 'QPAIR_SAMPLE_OK'; then
@@ -75,7 +75,7 @@ echo "wrong license rejected OK"
 echo "== correct license activates (debuggable sample test hook) =="
 adb shell pm clear "$PKG" >/dev/null
 adb logcat -c
-adb shell am start -n "$PKG/io.qpair.core.StartupActivity" \
+adb shell am start -n "$PKG/io.qpair.core.QpairActivity" \
   --es qpair_license "$QPAIR_MOCK_LICENSE"
 wait_for_log 'QPAIR_SAMPLE_APP_OK'
 wait_for_log 'QPAIR_SAMPLE_PROVIDER_OK'
@@ -83,13 +83,16 @@ wait_for_log 'QPAIR_SAMPLE_OK'
 sleep 2
 dump_ui | grep -q 'QPAIR_SAMPLE_OK' \
   || { echo "FAIL: sample UI not visible after activation" >&2; dump_ui >&2; adb logcat -d | grep -E 'QPAIR|QPair|AndroidRuntime|FATAL' | tail -80 >&2 || true; exit 1; }
+echo "native-link: sample library must report ExecuteProgram=0"
+adb logcat -d | grep -E "QPairSample.*ExecuteProgram=0" || { echo "FAIL: no QPairSample ExecuteProgram=0 log"; adb logcat -d | tail -n 80; exit 1; }
+adb logcat -d | grep -q "method-vm vmSample=114" || { echo "FAIL: method VM sample !=114"; adb logcat -d | tail -n 80; exit 1; }
 curl -fsS http://127.0.0.1:8765/health
 echo
 
 echo "== relaunch uses stored license =="
 adb shell am force-stop "$PKG"
 adb logcat -c
-adb shell am start -n "$PKG/io.qpair.core.StartupActivity"
+adb shell am start -n "$PKG/io.qpair.core.QpairActivity"
 wait_for_log 'QPAIR_SAMPLE_OK'
 
 echo "anti signature-kill: server rejects wrong sig hash"
@@ -104,13 +107,11 @@ keytool -genkeypair -keystore /tmp/attacker.keystore -alias attacker -keyalg RSA
 adb uninstall io.qpair.sample >/dev/null 2>&1 || true
 adb install /tmp/sample-resigned.apk
 adb logcat -c
-adb shell am start -n io.qpair.sample/io.qpair.core.StartupActivity --es qpair_license "$QPAIR_MOCK_LICENSE" || true
+adb shell am start -n io.qpair.sample/io.qpair.core.QpairActivity --es qpair_license "$QPAIR_MOCK_LICENSE" || true
 sleep 8
 if dump_ui | grep -q QPAIR_SAMPLE_OK; then echo "FAIL: re-signed APK opened sample"; exit 1; fi
 adb logcat -d | grep -E "INTEGRITY|signing certificate mismatch" || { echo "FAIL: no integrity failure for re-signed APK"; adb logcat -d | tail -n 80; exit 1; }
 echo "anti signature-kill OK"
-echo "native-link: sample library must report ExecuteProgram=0"
-adb logcat -d | grep -E "QPairSample.*ExecuteProgram=0" || { echo "FAIL: no QPairSample ExecuteProgram=0 log"; adb logcat -d | tail -n 80; exit 1; }
 echo "fake libqpair.so: ExecuteProgram-only stub must fail closed"
 python3 -c "import zipfile; src=zipfile.ZipFile('dist/sample-qpair-protected.apk'); out=zipfile.ZipFile('/tmp/sample-fake-lib.apk','w'); [out.writestr(i, open('build/sample-native/arm64-v8a/fake-libqpair.so','rb').read() if i.filename.endswith('/libqpair.so') else src.read(i.filename)) for i in src.infolist() if not i.filename.startswith('META-INF/')]; out.close()"
 ZIPALIGN=$(ls $ANDROID_HOME/build-tools/*/zipalign 2>/dev/null | sort -V | tail -1)
@@ -119,7 +120,7 @@ ZIPALIGN=$(ls $ANDROID_HOME/build-tools/*/zipalign 2>/dev/null | sort -V | tail 
 adb uninstall io.qpair.sample >/dev/null 2>&1 || true
 adb install /tmp/sample-fake-lib-signed.apk
 adb logcat -c
-adb shell am start -n io.qpair.sample/io.qpair.core.StartupActivity --es qpair_license "$QPAIR_MOCK_LICENSE" || true
+adb shell am start -n io.qpair.sample/io.qpair.core.QpairActivity --es qpair_license "$QPAIR_MOCK_LICENSE" || true
 sleep 8
 if dump_ui | grep -q QPAIR_SAMPLE_OK; then echo "FAIL: fake libqpair.so opened sample"; exit 1; fi
 echo "fake libqpair.so fail-closed OK"

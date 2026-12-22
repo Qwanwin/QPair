@@ -20,10 +20,10 @@ import java.nio.charset.StandardCharsets;
  * <p>Return format: {@code "<status>\n<body>"}, or {@code null} on a
  * transport failure. The native side parses and validates the body.
  */
-public final class LicenseClient {
+public final class QpairClient {
   private static final int MAX_BODY_BYTES = 64 * 1024;
 
-  private LicenseClient() {}
+  private QpairClient() {}
 
   public static String post(String url, String k2Key, String jsonBody) {
     HttpURLConnection conn = null;

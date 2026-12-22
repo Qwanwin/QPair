@@ -27,14 +27,20 @@ APKSIG_VERSION=8.7.3
 APKSIG_SHA256=c070ed1394629d74641aa0906f60b2ffa1ee77e6366a1f93437f59717b1aeb89
 APKSIG_JAR=build/deps/apksig-$APKSIG_VERSION.jar
 mkdir -p build/deps dist
+fetch_dep() { f=build/deps/$1; [ -f $f ] || curl -fsSL -o $f https://repo1.maven.org/maven2/$2; echo $3  $f | sha256sum -c -; }
+fetch_dep dexlib2-2.5.2.jar org/smali/dexlib2/2.5.2/dexlib2-2.5.2.jar 5a5c8982d8bd7d6e3bb1a0713049e3c78b719ec32b20f6b619885cec30a0dd61
+fetch_dep guava-31.1-jre.jar com/google/guava/guava/31.1-jre/guava-31.1-jre.jar a42edc9cab792e39fe39bb94f3fca655ed157ff87a8af78e1d6ba5b07c4a00ab
+fetch_dep jsr305-3.0.2.jar com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar 766ad2a0783f2687962c8ad74ceecc38a28b9f72a2d085ee438b7813e928d0c7
+fetch_dep antlr-runtime-3.5.2.jar org/antlr/antlr-runtime/3.5.2/antlr-runtime-3.5.2.jar ce3fc8ecb10f39e9a3cddcbb2ce350d272d9cd3d0b1e18e6fe73c3b9389c8734
+DEXLIB_CP=build/deps/dexlib2-2.5.2.jar:build/deps/guava-31.1-jre.jar:build/deps/jsr305-3.0.2.jar:build/deps/antlr-runtime-3.5.2.jar
 if [ ! -f "$APKSIG_JAR" ]; then curl -fsSL -o "$APKSIG_JAR" "https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/$APKSIG_VERSION/apksig-$APKSIG_VERSION.jar"; fi
 echo "$APKSIG_SHA256  $APKSIG_JAR" | sha256sum -c -
 find packer/src/main/java -name '*.java' > build/sources.txt
-echo runtime/src/main/java/io/qpair/core/VmDecryptor.java >> build/sources.txt
-javac --release 17 -cp "$APKSIG_JAR" -d build/classes @build/sources.txt
+echo runtime/src/main/java/io/qpair/core/QpairCrypto.java >> build/sources.txt
+javac --release 17 -cp "$APKSIG_JAR:$DEXLIB_CP" -d build/classes @build/sources.txt
 mkdir -p build/jar-classes/META-INF/licenses
 cp -r build/classes/. build/jar-classes/
-(cd build/jar-classes && jar xf ../../$APKSIG_JAR)
+(cd build/jar-classes && jar xf ../../$APKSIG_JAR && jar xf ../deps/dexlib2-2.5.2.jar && jar xf ../deps/guava-31.1-jre.jar && jar xf ../deps/jsr305-3.0.2.jar && jar xf ../deps/antlr-runtime-3.5.2.jar)
 rm -rf build/jar-classes/META-INF/MANIFEST.MF
 mv build/jar-classes/LICENSE build/jar-classes/META-INF/licenses/apksig-LICENSE 2>/dev/null || true
 mv build/jar-classes/NOTICE build/jar-classes/META-INF/licenses/apksig-NOTICE 2>/dev/null || true
@@ -146,7 +152,7 @@ cp build/f-test/sample-qpair.apk dist/sample-qpair-protected.apk
     echo "QPAIR_MOCK_APP_ID=io.qpair.sample"
 echo "QPAIR_MOCK_LICENSE=$(sed -n 's/^LICENSE_KEY=//p' build/sample-pack.log)"
 echo "QPAIR_MOCK_KEY_B64=$(sed -n 's/^KEY_B64=//p' build/sample-pack.log)"
-  echo "QPAIR_MOCK_EXPECTED_SIG_HASH=$(unzip -p dist/sample-qpair-protected.apk assets/qpair/vm.properties | sed -n 's/^cs=//p')"
+  echo "QPAIR_MOCK_EXPECTED_SIG_HASH=$(unzip -p dist/sample-qpair-protected.apk assets/qpair/qp.properties | sed -n 's/^cs=//p')"
 } > build/sample-pack.env
   "$BUILD_TOOLS/apksigner" verify --verbose dist/sample-qpair-protected.apk
 # APK -> APKS conversion (base.apk + toc.pb) and native-link checks
@@ -196,14 +202,14 @@ def names(path):
         return z.namelist(), {n: z.read(n) for n in z.namelist()}
 
 apk_names, apk = names('dist/sample-qpair-protected.apk')
-for required in ('classes.dex', 'assets/qpair/vm.properties',
-                 'assets/qpair/vm/base-classes.bin',
+for required in ('classes.dex', 'assets/qpair/qp.properties',
+                 'assets/qpair/qp/base-classes.bin',
                  'lib/arm64-v8a/libqpair.so',
                  'lib/armeabi-v7a/libqpair.so'):
     assert required in apk_names, f'missing {required} in packed APK'
 manifest = apk['AndroidManifest.xml']
-for marker in ('KeyImportApplication', 'StartupActivity',
-               'LicenseActivity', 'KeyImportReplacementProvider', 'KeyImportActivity', 'KeyImportService', 'KeyImportAppComponentFactory', 'io.qpair.core.KeyImportReplacementProvider',
+for marker in ('Qpair', 'QpairActivity',
+               'QpairGateActivity2', 'QpairProvider', 'QpairGateActivity', 'QpairService', 'QpairFactory', 'io.qpair.core.QpairProvider',
                'android.permission.INTERNET'):
     assert marker.encode('utf-16-le') in manifest, f'manifest missing {marker}'
 assert b'QPAIR_SAMPLE_OK' not in apk['classes.dex'], 'original code leaked into stub dex'
@@ -213,7 +219,7 @@ apks_names, apks = names('dist/sample-qpair-protected.apks')
 assert 'base.apk' in apks_names and 'splits/config.en.apk' in apks_names
 with zipfile.ZipFile(io.BytesIO(apks['splits/config.en.apk'])) as split:
     split_names = split.namelist()
-assert any(n.startswith('assets/qpair/vm/') and n.endswith('.bin')
+assert any(n.startswith('assets/qpair/qp/') and n.endswith('.bin')
            for n in split_names), 'split dex was not encrypted'
 assert 'classes.dex' not in split_names, 'split still carries plaintext dex'
 print('packed APK/APKS structure OK')

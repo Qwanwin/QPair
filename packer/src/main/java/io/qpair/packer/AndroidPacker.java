@@ -1,6 +1,6 @@
 package io.qpair.packer;
 
-import io.qpair.core.VmDecryptor;
+import io.qpair.core.QpairCrypto;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -34,7 +34,7 @@ import java.util.zip.ZipOutputStream;
  * (base + state/feature splits) it:
  * <ul>
  *   <li>encrypts each {@code classes*.dex} with AES-256-GCM (AAD = vm
- *       entry path) into {@code assets/qpair/vm/*.bin};</li>
+ *       entry path) into {@code assets/qpair/qp/*.bin};</li>
  *   <li>puts the QPair stub dex in the base APK as {@code classes.dex};</li>
  *   <li>rewrites the binary manifest (stub Application, startup launcher,
  *       license activity, provider proxy, INTERNET permission);</li>
@@ -59,7 +59,7 @@ final class AndroidPacker {
     Path keystore;
     String keyAlias;
     boolean debugSign; boolean noSign;
-    boolean strict; boolean nativeLink = true;
+    boolean strict; boolean nativeLink = true; boolean methodVm = true; boolean serverVm;
     String requiredInstaller = "";
   }
 
@@ -79,7 +79,7 @@ final class AndroidPacker {
   }
 
   private AndroidPacker() {}
-    private static boolean nativeLinkEnabled = true; private static List<String> nativeWarnings = new ArrayList<>();
+    private static boolean nativeLinkEnabled = true; private static boolean methodVmEnabled = true; private static boolean serverVmEnabled; private static byte[] methodProgram; private static List<String> methodVmDone = List.of(); private static List<String> nativeWarnings = new ArrayList<>();
 
   static Result pack(Options o) throws Exception {
     if (o.stubDex == null || !Files.exists(o.stubDex)) {
@@ -132,7 +132,7 @@ final class AndroidPacker {
     base.base = true;
 
     Result result = new Result();
-        nativeLinkEnabled = o.nativeLink; nativeWarnings = result.warnings;
+        nativeLinkEnabled = o.nativeLink; methodVmEnabled = o.methodVm; serverVmEnabled = o.serverVm; methodProgram = null; nativeWarnings = result.warnings;
     result.packageName = base.manifestInfo.packageName;
     if (base.manifestInfo.minSdk > 0 && base.manifestInfo.minSdk < 26) {
       result.warnings.add("minSdk " + base.manifestInfo.minSdk
@@ -144,8 +144,8 @@ final class AndroidPacker {
     result.signed = signing != null;
 
     // Keys: vm = serverShare XOR nativeShare.
-    byte[] vmKey = VmDecryptor.newKey();
-    byte[] nativeShare = VmDecryptor.newKey();
+    byte[] vmKey = QpairCrypto.newKey();
+    byte[] nativeShare = QpairCrypto.newKey();
     byte[] serverShare = new byte[32];
     for (int i = 0; i < 32; i++) serverShare[i] = (byte) (vmKey[i] ^ nativeShare[i]);
     result.serverShareB64 = Base64.getEncoder().encodeToString(serverShare);
@@ -161,7 +161,7 @@ final class AndroidPacker {
       List<String[]> list = new ArrayList<>();
       for (PackSupport.Entry e : apk.entries) {
         if (isDex(e.name)) {
-          String vmName = "assets/qpair/vm/" + apk.label + "-"
+          String vmName = "assets/qpair/qp/" + apk.label + "-"
               + e.name.replace(".dex", ".bin");
           list.add(new String[] {e.name, vmName});
           allVmEntries.add(vmName);
@@ -210,7 +210,7 @@ final class AndroidPacker {
       Files.createDirectories(o.output.toAbsolutePath().getParent());
       Files.write(o.output, PackSupport.writeZip(outputEntries));
     }
-    VmDecryptor.wipe(vmKey, nativeShare, serverShare);
+    QpairCrypto.wipe(vmKey, nativeShare, serverShare);
     return result;
   }
 
@@ -265,7 +265,7 @@ final class AndroidPacker {
       if (PackSupport.isSignatureEntry(e.name)) continue;
       if (dexToVm.containsKey(e.name)) {
         String vmName = dexToVm.get(e.name);
-        byte[] encrypted = VmDecryptor.encrypt(vmKey, e.data, vmName);
+        MethodVirtualizer.Result mv = MethodVirtualizer.virtualize(e.data, methodVmEnabled, nativeWarnings); if (mv.program().length > 0) { methodProgram = mv.program(); methodVmDone = mv.virtualized(); } byte[] encrypted = QpairCrypto.encrypt(vmKey, mv.dex(), vmName);
         out.add(new PackSupport.Entry(vmName, ZipEntry.DEFLATED, encrypted));
         continue;
       }
@@ -281,14 +281,15 @@ final class AndroidPacker {
       out.add(new PackSupport.Entry("classes.dex", ZipEntry.DEFLATED, stubDex));
     }
     if (state != null) {
-      out.add(new PackSupport.Entry("assets/qpair/vm.properties",
+      out.add(new PackSupport.Entry("assets/qpair/qp.properties",
           ZipEntry.DEFLATED, state.state));
       out.add(new PackSupport.Entry("assets/qpair/vm.pub",
           ZipEntry.DEFLATED, state.pub.getBytes(StandardCharsets.UTF_8)));
       out.add(new PackSupport.Entry("assets/qpair/vm.sig",
           ZipEntry.DEFLATED, state.sig.getBytes(StandardCharsets.UTF_8)));
     }
-    for (Map.Entry<String, byte[]> lib : nativeLibs.entrySet()) {
+    if (methodProgram != null && !serverVmEnabled) out.add(new PackSupport.Entry("assets/qpair/qp.bin", ZipEntry.DEFLATED, QpairCrypto.encrypt(vmKey, methodProgram, "vm-program")));
+        for (Map.Entry<String, byte[]> lib : nativeLibs.entrySet()) {
       byte[] patched = PackSupport.patchNative(lib.getValue(), nativeShare, pubHash);
       // Stored so the loader can map it directly; the pure-Java zipalign page-aligns it.
       out.add(new PackSupport.Entry(lib.getKey(), ZipEntry.STORED, patched));
@@ -484,10 +485,10 @@ final class PackSupport {
         sb.append("ol=").append(originalLauncher).append("\n");
         sb.append("of=").append(originalAppComponentFactory).append("\n");
     sb.append("cs=").append(certSha256).append('\n');
-        sb.append("bh=").append(VmDecryptor.sha256Hex((packageName+"|"+originalApplication+"|"+String.join(",",vmEntries)).getBytes(java.nio.charset.StandardCharsets.UTF_8))).append('\n');
+        sb.append("bh=").append(QpairCrypto.sha256Hex((packageName+"|"+originalApplication+"|"+String.join(",",vmEntries)).getBytes(java.nio.charset.StandardCharsets.UTF_8))).append('\n');
     sb.append("ri=").append(requiredInstaller).append('\n');
     sb.append("st=").append(strict ? "1" : "0").append('\n');
-    sb.append("vm=").append(String.join(",", vmEntries)).append('\n');
+    sb.append("mv=").append(serverVmEnabled ? "server" : methodVmEnabled ? "asset" : "none").append("\n"); sb.append("vm=").append(String.join(",", vmEntries)).append('\n');
     sb.append("pr=").append(String.join(";", providers)).append('\n');
     VmBundle bundle = new VmBundle();
     bundle.state = sb.toString().getBytes(StandardCharsets.UTF_8);

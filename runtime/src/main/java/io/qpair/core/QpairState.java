@@ -12,8 +12,8 @@ import java.util.Properties;
 
 /**
  * Signed vm descriptor written by the packer into
- * {@code assets/qpair/vm.properties} (Android) or
- * {@code qpair/vm.properties} (JAR).
+ * {@code assets/qpair/qp.properties} (Android) or
+ * {@code qpair/qp.properties} (JAR).
  *
  * <p>The packer generates a fresh ECDSA P-256 key pair for every pack,
  * signs the exact state bytes, and patches the SHA-256 of the public key
@@ -24,7 +24,7 @@ import java.util.Properties;
  * name, strict-mode flags) therefore breaks startup instead of silently
  * redirecting the loader.
  */
-public final class SignatureCheck {
+public final class QpairState {
   public final int version;
   public final String appId;
   public final String packageName;
@@ -34,11 +34,11 @@ public final class SignatureCheck {
   public final String certSha256;
   public final String buildHash;
   public final String requiredInstaller;
-  public final boolean strict;
+  public final boolean strict; public final String methodVmMode;
   public final List<String> vmEntries;
   public final List<String> providerSpecs; // "authority|className"
 
-  private SignatureCheck(Properties p) {
+  private QpairState(Properties p) {
     version = Integer.parseInt(p.getProperty("v", "2"));
     appId = required(p, "a");
     packageName = p.getProperty("p", "");
@@ -49,7 +49,7 @@ public final class SignatureCheck {
     buildHash=p.getProperty("bh","").trim().toLowerCase();
     requiredInstaller = p.getProperty("ri", "").trim();
     strict = "1".equals(p.getProperty("st", "0").trim());
-    vmEntries = split(p.getProperty("vm", ""), ",");
+    methodVmMode = p.getProperty("mv", "asset"); vmEntries = split(p.getProperty("vm", ""), ",");
     providerSpecs = split(p.getProperty("pr", ""), ";");
   }
 
@@ -70,12 +70,12 @@ public final class SignatureCheck {
   }
 
   /** Parses and verifies a state. Throws on any tampering. */
-  public static SignatureCheck verified(byte[] vmBytes, byte[] pubKeyBytes, byte[] signature)
+  public static QpairState verified(byte[] vmBytes, byte[] pubKeyBytes, byte[] signature)
       throws Exception {
     if (vmBytes == null || pubKeyBytes == null || signature == null) {
       throw new IllegalStateException("qpair state incomplete");
     }
-    if (!VMRunner.verifyKey(pubKeyBytes)) {
+    if (!QpairRunner.verifyKey(pubKeyBytes)) {
       throw new IllegalStateException("qpair state key mismatch (tampered native library?)");
     }
     PublicKey pub = KeyFactory.getInstance("EC")
@@ -88,7 +88,7 @@ public final class SignatureCheck {
     }
     Properties p = new Properties();
     p.load(new ByteArrayInputStream(vmBytes));
-    SignatureCheck state = new SignatureCheck(p);
+    QpairState state = new QpairState(p);
     if (state.version != 2) {
       throw new IllegalStateException("unsupported qpair state version " + state.version);
     }
