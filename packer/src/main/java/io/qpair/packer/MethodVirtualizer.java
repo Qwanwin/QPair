@@ -154,7 +154,7 @@ final class MethodVirtualizer {
    reg += t.equals("J") ? 2 : 1;
   }
   code.add(new ImmutableInstruction35c(Opcode.INVOKE_STATIC, 2, 0, 2, 0, 0, 0,
-   ref("Lio/qpair/core/core/QpairRunner;", "invoke", List.of("I", "[Ljava/lang/Object;"), "Ljava/lang/Object;")));
+   ref("Lio/qpair/core/QpairRunner;", "invoke", List.of("I", "[Ljava/lang/Object;"), "Ljava/lang/Object;")));
   String ret = m.getReturnType();
   if (ret.equals("V")) code.add(new ImmutableInstruction10x(Opcode.RETURN_VOID));
   else {
