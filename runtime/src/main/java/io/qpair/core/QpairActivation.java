@@ -5,6 +5,9 @@ import android.util.Base64;
 import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 
 /** Automatic first-run registration of this device with the build operator's service. */
@@ -28,13 +31,16 @@ final class QpairActivation {
         Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
     long timestamp = System.currentTimeMillis() / 1000;
     String deviceId = Qpair.deviceId(context);
+    String cert = certSha256 == null ? "" : certSha256.toLowerCase();
+    String buildHash = state.buildHash == null ? "" : state.buildHash.toLowerCase();
+    String device = deviceId == null ? "" : deviceId.toLowerCase();
     JSONObject request = new JSONObject();
     request.put("buildId", state.buildId);
     request.put("appId", state.appId);
     request.put("packageName", state.packageName);
-    request.put("certSha256", certSha256 == null ? "" : certSha256.toLowerCase());
-    request.put("buildHash", state.buildHash == null ? "" : state.buildHash.toLowerCase());
-    request.put("deviceId", deviceId == null ? "" : deviceId.toLowerCase());
+    request.put("certSha256", cert);
+    request.put("buildHash", buildHash);
+    request.put("deviceId", device);
     request.put("devicePublicKey", Base64.encodeToString(
         deviceKeys.getPublic().getEncoded(), Base64.NO_WRAP));
     request.put("nonce", nonce);
@@ -63,41 +69,21 @@ final class QpairActivation {
       }
       throw new IllegalStateException("NETWORK: activation service is temporarily unavailable" + detail);
     }
-    JSONObject envelope;
-    try {
-      envelope = new JSONObject(body);
-    } catch (Exception invalid) {
-      throw new IllegalStateException("NETWORK: invalid activation response (envelope_json)");
-    }
-    byte[] ephemeralPublicKey = decodeEnvelopeField(envelope, "ephemeralPublicKey");
-    byte[] iv = decodeEnvelopeField(envelope, "iv");
-    byte[] ciphertext = decodeEnvelopeField(envelope, "ciphertext");
-    byte[] signature = decodeEnvelopeField(envelope, "signature");
-    long envelopeTimestamp = envelope.optLong("timestamp", 0);
-    long expiresAt = envelope.optLong("expiresAt", 0);
-    String envelopeNonce = envelope.optString("nonce", "");
-    if (envelopeTimestamp <= 0 || expiresAt <= envelopeTimestamp
-        || !nonce.equals(envelopeNonce)) {
-      throw new IllegalStateException("NETWORK: invalid activation response (envelope_fields)");
-    }
+    JSONObject envelope = new JSONObject(body);
     String canonical = "qpair-license-v1\n" + state.buildId + "\n" + state.packageName
-        + "\n" + certSha256 + "\n" + state.buildHash + "\n" + deviceId
-        + "\n" + envelopeTimestamp + "\n" + expiresAt + "\n" + envelopeNonce
-        + "\n" + Base64.encodeToString(ephemeralPublicKey,
-            Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING)
-        + "\n" + Base64.encodeToString(iv,
-            Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING)
-        + "\n" + Base64.encodeToString(ciphertext,
-            Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
-    if (!QpairLicenseEnvelope.verify(verifyKey, canonical, signature)) {
-      throw new IllegalStateException("NETWORK: invalid activation response (envelope_signature)");
-    }
-    byte[] receipt = QpairLicenseEnvelope.open(deviceKeys.getPrivate(),
-        ephemeralPublicKey, iv, ciphertext);
+        + "\n" + cert + "\n" + buildHash + "\n" + device
+        + "\n" + envelope.getLong("timestamp") + "\n" + envelope.getLong("expiresAt")
+        + "\n" + envelope.getString("nonce") + "\n" + envelope.getString("ephemeralPublicKey")
+        + "\n" + envelope.getString("iv") + "\n" + envelope.getString("ciphertext");
+    PublicKey signingKey = KeyFactory.getInstance("RSA").generatePublic(
+        new X509EncodedKeySpec(Base64.decode(verifyKey, Base64.DEFAULT)));
+    byte[] payload = QpairLicenseEnvelope.verifyAndDecrypt(signingKey, deviceKeys.getPrivate(),
+        canonical, envelope.getString("signature"), envelope.getString("ephemeralPublicKey"),
+        envelope.getString("iv"), envelope.getString("ciphertext"));
     try {
-      return new String(receipt, StandardCharsets.UTF_8);
+      return new String(payload, StandardCharsets.UTF_8);
     } finally {
-      Arrays.fill(receipt, (byte) 0);
+      Arrays.fill(payload, (byte) 0);
     }
   }
 
@@ -107,18 +93,6 @@ final class QpairActivation {
       return code.matches("[a-z0-9_]{1,64}") ? code : "";
     } catch (Exception invalid) {
       return "";
-    }
-  }
-
-  private static byte[] decodeEnvelopeField(JSONObject envelope, String name) {
-    String value = envelope.optString(name, "");
-    if (value.isEmpty()) {
-      throw new IllegalStateException("NETWORK: invalid activation response (envelope_fields)");
-    }
-    try {
-      return Base64.decode(value, Base64.URL_SAFE);
-    } catch (IllegalArgumentException invalid) {
-      throw new IllegalStateException("NETWORK: invalid activation response (envelope_encoding)");
     }
   }
 }
