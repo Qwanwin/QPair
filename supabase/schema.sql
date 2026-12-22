@@ -2,9 +2,9 @@
 -- Run this in the Supabase SQL Editor. It is idempotent and migrates a v1
 -- install in place.
 --
--- Flow: packer prints a server key share + a license key -> store the share
--- here (key_b64) and give the license to the user (only its SHA-256 hash is
--- stored). The app POSTs /rest/v1/rpc/qpair_get_key_v2
+-- Flow: the packer registers a license and server share through the
+-- service-role-only qpair_register_pack RPC, then gives the license to the
+-- user (only its SHA-256 hash is stored). The app POSTs /rest/v1/rpc/qpair_get_key_v2
 -- {p_app_id, p_license_key, p_device_id, p_platform} with the anon key.
 -- The RPC validates license/expiry/revocation, binds the activation to the
 -- (hashed) device id with a max_devices cap, and returns the server share
@@ -35,7 +35,9 @@ alter table public.qpair_licenses
   add column if not exists max_devices integer default 5,
   add column if not exists last_used_at timestamptz,
   add column if not exists updated_at timestamptz not null default now(),
-  add column if not exists note text;
+  add column if not exists note text,
+  add column if not exists expected_sig_hash text,
+  add column if not exists expected_build_hash text;
 
 comment on column public.qpair_licenses.key_b64 is
   'Server key share (base64, 32 bytes). Payload key = share XOR native share.';
@@ -235,6 +237,91 @@ create table if not exists public.qpair_programs (app_id text not null, build_ha
 alter table public.qpair_challenges enable row level security;
 alter table public.qpair_requests enable row level security;
 alter table public.qpair_programs enable row level security;
+
+-- Only the packer, authenticated with the Supabase service-role token, may
+-- create/update license shares and optional server-side VM programs.
+create or replace function public.qpair_register_pack(
+  p_app_id text,
+  p_license_key_hash text,
+  p_key_b64 text,
+  p_expected_sig_hash text,
+  p_expected_build_hash text,
+  p_max_devices integer default 5,
+  p_program_b64 text default null,
+  p_program_hash text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, auth
+as $$
+declare
+  v_key bytea;
+  v_program bytea;
+begin
+  if auth.role() is distinct from 'service_role' then
+    raise exception 'registration forbidden' using errcode = '42501';
+  end if;
+  if p_app_id is null or length(p_app_id) < 1 or length(p_app_id) > 200
+     or p_license_key_hash is null or p_license_key_hash !~ '^[0-9a-f]{64}$'
+     or p_expected_build_hash is null or p_expected_build_hash !~ '^[0-9a-f]{64}$'
+     or p_expected_sig_hash is null
+     or (p_expected_sig_hash <> '' and p_expected_sig_hash !~ '^[0-9a-f]{64}$')
+     or p_max_devices is null or p_max_devices < 1 or p_max_devices > 10000 then
+    raise exception 'invalid registration' using errcode = '22023';
+  end if;
+  if p_key_b64 is null then
+    raise exception 'invalid registration key' using errcode = '22023';
+  end if;
+  v_key := decode(p_key_b64, 'base64');
+  if octet_length(v_key) <> 32 then
+    raise exception 'invalid registration key' using errcode = '22023';
+  end if;
+  if p_program_b64 is not null then
+    if p_program_hash is null or p_program_hash !~ '^[0-9a-f]{64}$' then
+      raise exception 'invalid program registration' using errcode = '22023';
+    end if;
+    v_program := decode(p_program_b64, 'base64');
+    if encode(digest(v_program, 'sha256'), 'hex') <> p_program_hash then
+      raise exception 'invalid program registration' using errcode = '22023';
+    end if;
+  elsif p_program_hash is not null then
+    raise exception 'invalid program registration' using errcode = '22023';
+  end if;
+
+  insert into public.qpair_licenses (
+    app_id, license_key_hash, key_b64, max_devices,
+    expected_sig_hash, expected_build_hash
+  ) values (
+    p_app_id, p_license_key_hash, p_key_b64, p_max_devices,
+    nullif(p_expected_sig_hash, ''), p_expected_build_hash
+  )
+  on conflict (app_id, license_key_hash) do update set
+    key_b64 = excluded.key_b64,
+    max_devices = excluded.max_devices,
+    expected_sig_hash = excluded.expected_sig_hash,
+    expected_build_hash = excluded.expected_build_hash,
+    updated_at = now();
+
+  if p_program_b64 is not null then
+    insert into public.qpair_programs (
+      app_id, build_hash, program_b64, program_hash
+    ) values (
+      p_app_id, p_expected_build_hash, p_program_b64, p_program_hash
+    )
+    on conflict (app_id, build_hash) do update set
+      program_b64 = excluded.program_b64,
+      program_hash = excluded.program_hash,
+      updated_at = now();
+  end if;
+  return jsonb_build_object('registered', true);
+end;
+$$;
+revoke all on function public.qpair_register_pack(text,text,text,text,text,integer,text,text)
+  from public, anon, authenticated;
+grant execute on function public.qpair_register_pack(text,text,text,text,text,integer,text,text)
+  to service_role;
+
 create or replace function public.qpair_get_key_v3(p_app_id text, p_license_key text, p_device_id text, p_platform text, p_cert_sha256 text, p_build_hash text, p_c text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare v_base jsonb; v_derive bytea; v_now timestamptz := now(); v_day_end timestamptz; v_key_id text; v_server bigint; v_expires bigint; v_grace bigint; v_prog record; v_pnonce bytea; v_pwrap bytea; v_phash text := $$$$; v_canon text; v_sig text; v_count int; v_devices int;
 begin

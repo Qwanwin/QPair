@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 #include <cstring>
@@ -463,6 +464,78 @@ Java_io_qpair_core_QpairRunner_vmVerifyKey(JNIEnv* env, jclass,
   return diff == 0 ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jobject JNICALL
+Java_io_qpair_core_QpairRunner_vmBootstrap(JNIEnv* env, jclass, jbyteArray blob) {
+  if (!blob) {
+    setError("INTEGRITY: protected blob missing");
+    return nullptr;
+  }
+  jclass blobClass = env->FindClass("io/qpair/core/QpairBlob");
+  if (!blobClass) return nullptr;
+  jmethodID readKey = env->GetStaticMethodID(
+      blobClass, "publicKey", "([B)[B");
+  if (!readKey) return nullptr;
+  auto pubKey = static_cast<jbyteArray>(
+      env->CallStaticObjectMethod(blobClass, readKey, blob));
+  if (env->ExceptionCheck() || !pubKey) return nullptr;
+
+  jclass runnerClass = env->FindClass("io/qpair/core/QpairRunner");
+  if (!runnerClass) return nullptr;
+  jmethodID verifyKey = env->GetStaticMethodID(
+      runnerClass, "verifyKey", "([B)Z");
+  if (!verifyKey) return nullptr;
+  if (env->CallStaticBooleanMethod(runnerClass, verifyKey, pubKey) != JNI_TRUE) {
+    if (env->ExceptionCheck()) return nullptr;
+    setError("INTEGRITY: protected blob key mismatch");
+    return nullptr;
+  }
+
+  jmethodID unpack = env->GetStaticMethodID(
+      blobClass, "unpack",
+      "([B[B)Lio/qpair/core/QpairBlob$Contents;");
+  if (!unpack) return nullptr;
+  jobject contents = env->CallStaticObjectMethod(blobClass, unpack, pubKey, blob);
+  if (env->ExceptionCheck() || !contents) return nullptr;
+
+  jclass contentsClass = env->GetObjectClass(contents);
+  jfieldID stateField = env->GetFieldID(contentsClass, "state", "[B");
+  jfieldID embeddedKeyField = env->GetFieldID(contentsClass, "publicKey", "[B");
+  jfieldID signatureField = env->GetFieldID(contentsClass, "signature", "[B");
+  jfieldID payloadsField = env->GetFieldID(
+      contentsClass, "payloads", "Ljava/util/Map;");
+  if (!stateField || !embeddedKeyField || !signatureField || !payloadsField) {
+    return nullptr;
+  }
+  auto stateBytes = static_cast<jbyteArray>(env->GetObjectField(contents, stateField));
+  auto embeddedKey = static_cast<jbyteArray>(
+      env->GetObjectField(contents, embeddedKeyField));
+  auto signature = static_cast<jbyteArray>(
+      env->GetObjectField(contents, signatureField));
+  jobject payloads = env->GetObjectField(contents, payloadsField);
+  if (env->ExceptionCheck() || !stateBytes || !embeddedKey || !signature || !payloads) {
+    return nullptr;
+  }
+
+  jclass stateClass = env->FindClass("io/qpair/core/QpairState");
+  if (!stateClass) return nullptr;
+  jmethodID verifyState = env->GetStaticMethodID(
+      stateClass, "verified", "([B[B[B)Lio/qpair/core/QpairState;");
+  if (!verifyState) return nullptr;
+  jobject state = env->CallStaticObjectMethod(
+      stateClass, verifyState, stateBytes, embeddedKey, signature);
+  if (env->ExceptionCheck() || !state) return nullptr;
+
+  jclass resultClass = env->FindClass("io/qpair/core/QpairBootstrapResult");
+  if (!resultClass) return nullptr;
+  jmethodID constructor = env->GetMethodID(
+      resultClass, "<init>",
+      "(Lio/qpair/core/QpairState;Ljava/util/Map;)V");
+  if (!constructor) return nullptr;
+  jobject result = env->NewObject(resultClass, constructor, state, payloads);
+  if (!env->ExceptionCheck() && result) setError("OK");
+  return result;
+}
+
 JNIEXPORT jstring JNICALL
 Java_io_qpair_core_QpairRunner_vmNativeToken(JNIEnv* env, jclass,
                                                        jstring packageName,
@@ -654,7 +727,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_io_qpair_core_QpairRunner_vmFetch(J
   }
   // PostgREST may return an object or a one-element array of objects.
   std::vector<unsigned char> serverShare;
-  std::string wrappedB64, nonceB64, plainB64;
+  std::string wrappedB64, nonceB64;
   if (jsonStringField(http.body, decodeKey({45,40,59,42,42,63,62,5,49,63,35,5,56,108,110}), wrappedB64) &&
       jsonStringField(http.body, decodeKey({52,53,52,57,63,5,56,108,110}), nonceB64)) {
     std::vector<unsigned char> wrapped, nonce;
@@ -693,13 +766,6 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_io_qpair_core_QpairRunner_vmFetch(J
     secureZero(derive, sizeof(derive));
     secureZero(stream, sizeof(stream));
     secureZero(deriveMsg);
-  } else if (jsonStringField(http.body, "key_b64", plainB64)) {
-    // v1 server fallback (plain share over TLS).
-    if (!base64Decode(plainB64, serverShare) || serverShare.size() != 32) {
-      setError("NETWORK: malformed key from server");
-      secureZero(lic); secureZero(http.body);
-      return nullptr;
-    }
   } else {
     std::string message;
     jsonStringField(http.body, "message", message);

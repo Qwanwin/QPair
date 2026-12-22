@@ -13,16 +13,17 @@ server response alone, can decrypt the app.
 ## How it flows (Android, PairIP-like)
 
 ```
-packer:  classes*.dex (base + splits) --AES-256-GCM--> assets/qpair/payload/*.qdex
+packer:  classes*.dex (base + splits) --AES-256-GCM--> one random-path asset blob
          stub dex -> classes.dex, lib/<abi>/libqpair_native.so (share patched in)
          binary manifest rewrite: Application -> QPairApplication,
            launcher -> QPairQpairActivity, providers -> QPairProviderProxy,
            + QPairQpairGateActivity2, + INTERNET permission
-         signed config (ECDSA) pins package, original classes, cert SHA-256
+         encrypted binary config + ECDSA signature pins package, original classes, cert SHA-256
          strip old signature -> zipalign -> apksigner (your keystore)
 
 runtime: QPairApplication.attachBaseContext
-           verify signed config + package + pinned signing certificate
+           enumerate assets, decrypt signed config, verify native-pinned key + package + signing certificate
+              native bootstrap gate rejects a blob whose signing key hash is not pinned
            native integrity VM (tracer/debugger, strict: root/emulator)
            license from encrypted store (entered once, never in the APK)
            native Supabase RPC qpair_get_key_v2 (device-bound, wrapped share)
@@ -87,17 +88,41 @@ secrets - it never appears in the repo, logs, Java bytecode or APK strings
 ## Supabase setup
 
 1. Run `supabase/schema.sql` in the Supabase SQL Editor (idempotent;
-   migrates v1, revokes the old unwrapped-key RPC).
-2. Pack an app (below); the packer prints `app_id`, a `license_key` to give
-   the user, and the server share `key_b64`.
-3. Register it (only the license hash is stored):
+   migrates v1, revokes the old unwrapped-key RPC, and creates the
+   service-role-only registration RPC).
+2. Configure the packer's endpoint and an admin/service-role registration
+   token once. The endpoint must be the full
+   `https://<project>.supabase.co/rest/v1/rpc/qpair_register_pack` URL.
+   The token is read from `QPAIR_PACKER_TOKEN` or a private local file:
 
-```sql
-insert into public.qpair_licenses (app_id, license_key_hash, key_b64, max_devices)
-values ('com.example.app',
-        encode(digest('QPAIR-....', 'sha256'), 'hex'),
-        '<key_b64 from packer>', 3);
-```
+   ```sh
+   install -d -m 700 ~/.config/qpair
+   ${EDITOR:-vi} ~/.config/qpair/registration.properties
+   chmod 600 ~/.config/qpair/registration.properties
+   ```
+
+   File contents:
+
+   ```properties
+   endpoint=https://<project>.supabase.co/rest/v1/rpc/qpair_register_pack
+   token=<Supabase service-role token>
+   ```
+
+   Alternatively, set `QPAIR_PACKER_TOKEN` and `QPAIR_PACKER_ENDPOINT` in
+   the environment. The admin token is only used by the local packer; it is
+   never embedded in the jar, APK or APKS.
+3. Pack with the normal command. Registration is automatic and the command
+   prints the generated activation license only after the server confirms:
+
+   ```sh
+   java -jar qpair.jar -f app.apk
+   ```
+
+   Registration is idempotent for a repeated request. Missing credentials,
+   an unavailable server or an RPC error fails the command and does not
+   publish a new output artifact. The license itself is stored only as a
+   SHA-256 hash; the server share is stored in its protected license row
+   through the admin-only RPC.
 
 Licenses support expiry, revocation (`revoked = true`) and a per-license
 device cap (`max_devices`); activations are recorded hashed in
@@ -135,8 +160,20 @@ Notes:
   a keystore the debug key is used by default.
 - The stub requires **API 26+** (Android 8.0). `minSdk` below that warns.
 - Every `classes*.dex` in base and splits is encrypted; resources, assets
-  and original native libraries are untouched. Split payloads are loaded
-  from all `splitSourceDirs` at startup.
+  and original native libraries are preserved. All dex payloads and the
+  signed binary state are stored in one authenticated blob at a per-pack
+  random asset path. The runtime enumerates assets to find it; no path
+  string or legacy fallback is required.
+- The packer ensures the base manifest has exactly one
+  `android.permission.INTERNET` declaration, whether or not the input
+  already had it. This is checked in both APK and APKS base-module artifacts.
+- Each `-f` run writes a sanitized `log.txt` in the output file's parent
+  directory (the same as the input directory when using the default output).
+  It records input/output names, package, ABIs, native libraries patched or
+  skipped, v1/v2/v3 signing status, keystore created/reused status,
+  registration status, and warnings. Failures write the stage and a
+  sanitized reason when the log directory is writable. It never includes the
+  license, server share, passwords, or registration token.
 - First launch shows the license activity; after activation the license is
   stored encrypted (AndroidKeyStore) and later launches go straight in.
   A 72h offline key cache (also KeyStore-encrypted) covers network outages
@@ -171,7 +208,14 @@ Stronger than a plain encrypted-dex shell:
   (HMAC-SHA256 keystream); the raw share never crosses the wire or Java.
 - **Signed config**: per-pack ECDSA signature over package/original
   classes/payload list/pinned certificate; the public-key hash is patched
-  into the native library, so config swaps are rejected in native code.
+  into the native library and checked by the native bootstrap gate before
+  the config is decrypted and its signature accepted. The gate uses the
+  platform JCA parser/crypto through JNI and returns only verified
+  configuration plus encrypted payloads to Java, not the embedded key or
+  signature. The patched native share itself remains native. The existing
+  derived VM key still crosses the JNI boundary for dex decryption and the
+  AndroidKeyStore-backed offline cache. The binary config/signature are
+  inside one AES-GCM blob.
 - **Certificate pinning**: re-signing the APK with another key breaks
   startup. Optional installer pinning (`--require-installer`).
 - **Device binding**: activations capped per license, hashed device ids,
@@ -231,11 +275,29 @@ The `.apks` contains the protected `base.apk` plus a generated `toc.pb`
 ## Method VM, server program, daily rotation, anti-pooling
 
 - Packer virtualizes suitable static pure-computation methods (dexlib2 shaded into qpair.jar); unsupported methods fall back unchanged with a log. Stubs call the neutral QpairRunner.invoke and native ExecuteProgram/interpreter runs the QVM1 program. Sample vmSample(7,5) must log 114.
-- Default: encrypted program asset assets/qpair/qp.bin. --server-vm: no program in APK; packer writes qpair-registration.json/.sql next to output (no service-role key in jar) and optionally uploads with QPAIR_PACKER_TOKEN + QPAIR_PACKER_ENDPOINT. Apply SQL with operator credentials into qpair_programs.
+- Default: the AES-256-GCM encrypted method program is stored inside the
+  same opaque asset blob as the protected dex and signed state.
+  `--server-vm` registers the program through the same admin-only RPC.
 - Server v3 (qpair_get_key_v3, mock + supabase/schema.sql): one-time challenge (5 min, replay rejected), signed response bound to challenge/key_id/server_time/expiry/grace/program hash/wrapped key, daily UTC key_id qp-YYYYMMDD-v1, expiry at UTC day end, 48h offline grace, quota 60/hour/license+device, pooling flag >10 devices/day/license. Server is entitlement authority; device/cert/build/license are verified server-side in v2 core called by v3.
 - Daily rotation rotates the wrapping/authorization key_id and program version; the dex content key itself cannot change daily without re-encrypting dex, so the server only releases it under the current daily entitlement. Strict mode: no cache, current server response required. Non-strict cache: private app storage (SharedPreferences) + AndroidKeyStore AES-GCM, neutral qp names, max 72h (daily expiry + grace), never shared storage, no hardcoded password.
-- Neutral visible names: Qpair/QpairRunner/QpairGate, assets/qpair/qp.*, libqpair.so. Native audit checks strings for backend/RPC/internal/source leaks. Bogus control flow/flattening/instruction substitution is applied selectively in the interpreter; JNI exports remain for QpairRunner methods (documented limit vs only JNI_OnLoad+ExecuteProgram).
+- Neutral visible names: Qpair/QpairRunner/QpairGate and `libqpair.so`;
+  the protected blob path is random and contains no QPair marker or extension.
+  Native audit checks packaged strings for old asset names, config values,
+  backend/RPC/internal/source leaks. Bogus control flow/flattening/instruction
+  substitution is applied selectively in the interpreter; JNI exports remain
+  for QpairRunner methods (documented limit vs only JNI_OnLoad+ExecuteProgram).
 - Tamper: manifest/Application/dex/native/config are bound by signed config + build/cert hashes; virtualized methods genuinely depend on the program, so removing invoke/Qpair classes or replacing Application fails closed. Structural tamper test in tools/test-tamper.py; emulator covers wrong license, resign, fake lib.
+- The new pack format is not compatible with old protected APKs. Repack the
+  original APK/APKS after applying the schema update; old protected builds
+  are not migrated automatically.
+
+The descriptor's AES-GCM wrapper is for removing plaintext strings from the
+package and is keyed from the pinned signing public key so it can be opened
+before license activation. This does **not** make descriptor contents secret
+from someone analyzing the app binary. The signature and native public-key
+hash still reject forged/replaced config; dex and method payloads remain
+AES-GCM protected by the server/native split key. Obfuscation is not secrecy
+against a determined reverse engineer with the app binary.
 
 ## Signature-killer input APKs
 
