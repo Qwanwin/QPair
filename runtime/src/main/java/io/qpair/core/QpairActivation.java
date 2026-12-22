@@ -21,7 +21,7 @@ final class QpairActivation {
     String url = config[0];
     String publishableKey = config[1];
     String verifyKey = config[2];
-    if (url.contains("YOUR_PROJECT_REF") || publishableKey.contains("YOUR_SUPABASE_")
+    if (url.contains("YOUR_PROJECT_REF") || publishableKey.startsWith("YOUR_")
         || verifyKey.contains("YOUR_BASE64_")) {
       throw new IllegalStateException("SETUP: app service is not configured by its operator");
     }
