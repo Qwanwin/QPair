@@ -7,40 +7,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Live register then first activation
+      - name: Assert live activate-license contract
         run: |
           python3 - <<'PY'
-          import json,urllib.request,urllib.error,base64,os,time,uuid,subprocess,hashlib
+          import json,urllib.request,urllib.error,base64,os,time,uuid,subprocess,sys
           cfg={}
           for l in open('config/release.properties'):
            if '=' in l and not l.startswith('#'):
             k,v=l.strip().split('=',1);cfg[k]=v
-          base=cfg['supabase_url']+'/functions/v1/'
+          url=cfg['supabase_url']+'/functions/v1/activate-license'
           key=cfg['publishable_key']
-          def post(fn,name,body,extra=None):
+          def post(name,body,headers=None):
            h={'Content-Type':'application/json','apikey':key,'Authorization':'Bearer '+key}
-           if extra:h.update(extra)
-           req=urllib.request.Request(base+fn,data=json.dumps(body).encode(),headers=h,method='POST')
+           if headers is not None:h=headers
+           req=urllib.request.Request(url,data=json.dumps(body).encode(),headers=h,method='POST')
            try:
             with urllib.request.urlopen(req,timeout=25) as r:
-             d=r.read();print(name,r.status,d[:900],flush=True);return r.status,json.loads(d or b'{}')
+             d=r.read();print(name,r.status,d[:400],flush=True);return r.status,d
            except urllib.error.HTTPError as e:
-            d=e.read();print(name,e.code,d[:900],flush=True);return e.code,{}
-          b64u=lambda b:base64.urlsafe_b64encode(b).decode().rstrip('=')
-          pkg='io.qpair.probe';build=str(uuid.uuid4())
-          build_hash=os.urandom(32).hex();cert=os.urandom(32).hex()
-          reg={'buildId':build,'appId':pkg,'packageName':pkg,'certSha256':cert,'buildHash':build_hash,'serverShareB64':base64.b64encode(os.urandom(32)).decode(),'timestamp':int(time.time()),'nonce':b64u(os.urandom(24))}
-          def proof_ok(n):
-           s='|'.join(['qpair-register-v1',build,pkg,pkg,cert,build_hash,str(reg['timestamp']),reg['nonce'],str(n)])
-           return hashlib.sha256(s.encode()).digest()[0]==0 and hashlib.sha256(s.encode()).digest()[1]==0
-          n=0
-          while not proof_ok(n):n+=1
-          reg['proof']=n
-          post('register-build','register',reg,{'Idempotency-Key':build})
+            d=e.read();print(name,e.code,d[:400],flush=True);return e.code,d
+          fails=[]
+          def check(name,got,want,needle):
+           if got[0]!=want or needle not in got[1].decode(errors='ignore'):fails.append((name,got[0],want,needle))
+          check('empty',post('empty',{}),400,'invalid_request')
+          check('noauth',post('noauth',{},{'Content-Type':'application/json'}),401,'client_not_allowed')
           subprocess.run('openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /tmp/k.pem 2>/dev/null && openssl pkey -in /tmp/k.pem -pubout -outform DER -out /tmp/k.der 2>/dev/null',shell=True,check=True)
           spki=open('/tmp/k.der','rb').read()
-          act={'appId':pkg,'buildId':build,'buildHash':build_hash,'packageName':pkg,'certSha256':cert,'deviceId':os.urandom(32).hex(),'devicePublicKey':base64.b64encode(spki).decode(),'nonce':b64u(os.urandom(24)),'timestamp':int(time.time())}
-          post('activate-license','activate_first',act)
-          act['nonce']=b64u(os.urandom(24));act['timestamp']=int(time.time())
-          post('activate-license','activate_retry_same_device',act)
+          b64u=lambda b:base64.urlsafe_b64encode(b).decode().rstrip('=')
+          body={'appId':'io.qpair.sample','buildId':str(uuid.uuid4()),'buildHash':'cd'*32,'packageName':'io.qpair.sample','certSha256':'ab'*32,'deviceId':'ef'*32,'devicePublicKey':base64.b64encode(spki).decode(),'nonce':b64u(os.urandom(24)),'timestamp':int(time.time())}
+          check('exact_fakebuild',post('exact_fakebuild',body),403,'activation_rejected')
+          if fails:
+           print('FAIL',fails);sys.exit(1)
+          print('live activate-license contract OK')
           PY
