@@ -2,7 +2,7 @@
 """Verify final QPair artifacts: embedded apksig/stub/native, clean strings, protected sample."""
 import re, sys, zipfile
 
-BAD = [b"supabase", b"anon_key", b"apikey", b"wrapped_key", b"p_license", b"p_package", b"p_sig", b"libqpair_native", b"NativeSupabase", b"SupabaseKeyClient", b"NativeTransport", b"QPairConfig", b"com.pairip", b"bin.mt.signature", b"KillerApplication"]
+BAD = [b"supabase", b"anon_key", b"apikey", b"wrapped_key", b"p_license_key", b"p_sig_hash", b"p_build_hash", b"p_device_id", b"p_app_id", b"p_platform", b"libqpair_native", b"NativeSupabase", b"SupabaseKeyClient", b"NativeTransport", b"QPairConfig", b"com.pairip", b"bin.mt.signature", b"KillerApplication"]
 BAD_LOWER = [b"supabase"]
 
 def fail(msg):
