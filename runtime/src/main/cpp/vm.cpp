@@ -456,7 +456,7 @@ Java_io_qpair_core_VMRunner_vmFetch(JNIEnv* env, jclass, jstring appId,
   std::string url = decodeVm(QPAIR_U2_ENC, QPAIR_U2_LEN) +
                     decodeVm(QPAIR_P2_ENC, QPAIR_P2_LEN);
   std::string k2 = decodeVm(QPAIR_K2_ENC, QPAIR_K2_LEN);
-  std::string json = "{" + "\"" + decodeKey({42,5,59,42,42,5,51,62}) + "\":\"" + jsonEscape(app) + "\"" + "," + "\"" + decodeKey({42,5,54,51,57,63,52,41,63,5,49,63,35}) + "\":\"" + jsonEscape(lic) + "\"" + "," + "\"" + decodeKey({42,5,62,63,44,51,57,63,5,51,62}) + "\":\"" + jsonEscape(device) + "\"" + "," + "\"" + decodeKey({42,5,42,54,59,46,60,53,40,55}) + "\":\"" + jsonEscape(plat) + "\"" + "," + "\"" + decodeKey({42,5,41,51,61,5,50,59,41,50}) + "\":\"" + jsonEscape(sigh) + "\"" + "," + "\"" + decodeKey({42,5,56,47,51,54,62,5,50,59,41,50}) + "\":\"" + jsonEscape(buildh) + "\"}";
+  std::string json = std::string("{") + "\"" + decodeKey({42,5,59,42,42,5,51,62}) + "\":\"" + jsonEscape(app) + "\"" + "," + "\"" + decodeKey({42,5,54,51,57,63,52,41,63,5,49,63,35}) + "\":\"" + jsonEscape(lic) + "\"" + "," + "\"" + decodeKey({42,5,62,63,44,51,57,63,5,51,62}) + "\":\"" + jsonEscape(device) + "\"" + "," + "\"" + decodeKey({42,5,42,54,59,46,60,53,40,55}) + "\":\"" + jsonEscape(plat) + "\"" + "," + "\"" + decodeKey({42,5,41,51,61,5,50,59,41,50}) + "\":\"" + jsonEscape(sigh) + "\"" + "," + "\"" + decodeKey({42,5,56,47,51,54,62,5,50,59,41,50}) + "\":\"" + jsonEscape(buildh) + "\"}";
   HttpResult http = httpPost(env, url, k2, json);
   secureZero(url); secureZero(k2); secureZero(json);
   if (!http.transportOk) {
