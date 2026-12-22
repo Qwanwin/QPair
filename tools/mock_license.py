@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
         if app_id != APP_ID or not hmac.compare_digest(license_key, LICENSE):
             self._json(401, {"message": "invalid license"})
             return
-        challenge = str(body.get("p_c") or body.get("p_challenge") or "")
+        challenge = str(req.get("p_c") or req.get("p_challenge") or "")
         if len(challenge) < 16:
             self._json(400, {"message": "challenge required"}); return
         now = time.time()
