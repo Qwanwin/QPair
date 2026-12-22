@@ -82,11 +82,11 @@ public class KeyImportApplication extends Application {
       // Never crash here: the license/startup activity must be able to run
       // from the stub dex and explain or fix the problem.
       failureMessage = t.getMessage() == null ? t.toString() : t.getMessage();
-      Log.w(TAG, "unlock failed");
+      Log.w(TAG, "unlock failed: " + failureMessage);
     }
   }
 
-  static synchronized boolean retryUnlock(Context context) { if (vmReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof KeyImportApplication)) return false; try { ((KeyImportApplication) app).loadVm(app); vmReady = true; KeyImportReplacementProvider.initDelegates(); failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = t.getMessage() == null ? t.toString() : t.getMessage(); Log.w(TAG, "unlock failed"); return false; } } private void loadVm(Context base) throws Exception {
+  static synchronized boolean retryUnlock(Context context) { if (vmReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof KeyImportApplication)) return false; try { ((KeyImportApplication) app).loadVm(app); vmReady = true; KeyImportReplacementProvider.initDelegates(); failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = t.getMessage() == null ? t.toString() : t.getMessage(); Log.w(TAG, "unlock failed: " + failureMessage); return false; } } private void loadVm(Context base) throws Exception {
     byte[] vmBytes = readAsset(base, "qpair/vm.properties");
     byte[] pubKey = SignatureCheck.decodeBase64(
         new String(readAsset(base, "qpair/vm.pub"), StandardCharsets.UTF_8));
