@@ -7,6 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PKG=io.qpair.sample
+export QPAIR_ALLOW_INSECURE_LOCAL=1
 test -f dist/qpair.jar
 test -f build/sample.apk
 test -f build/sample_kill.apk
