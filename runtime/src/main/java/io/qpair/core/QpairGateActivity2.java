@@ -1,9 +1,6 @@
 package io.qpair.core;
 
 import android.app.Activity;
-import android.app.AlarmManager;
-import android.app.PendingIntent;
-import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
@@ -15,10 +12,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * License gate shown when the vm cannot be unlocked yet (no license,
- * rejected license, network failure, integrity failure). Entering a license
- * stores it KeyStore-encrypted and restarts the process, so the full
- * PairIP-style stub flow runs again from {@code attachBaseContext}.
+ * Automatic activation gate shown when the vm cannot be unlocked yet.
  */
 public final class QpairGateActivity2 extends Activity {
   public static final String EXTRA_ERROR = "io.qpair.ERROR";
@@ -43,30 +37,31 @@ public final class QpairGateActivity2 extends Activity {
     int pad = (int) (24 * getResources().getDisplayMetrics().density);
     root.setPadding(pad, pad, pad, pad);
     TextView title = new TextView(this);
-    title.setText("License required");
+    title.setText("App activation");
     title.setTextSize(22f);
     root.addView(title);
     TextView message = new TextView(this);
-    message.setText(error == null || error.isEmpty()
-        ? "Enter your license key to activate this app on this device."
-        : error);
+    message.setText(friendlyMessage(error));
     root.addView(message);
-    EditText input=new EditText(this); input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD); input.setSaveEnabled(false);
-    input.setHint("License key");
-    input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-    root.addView(input);
-    Button activate = new Button(this);
-    activate.setText("Activate");
-    activate.setOnClickListener(v -> {
-      String license = input.getText().toString().trim();
-      if (license.isEmpty()) {
-        input.setError("License key required");
-        return;
-      }
-      VMStore.saveLicense(this, license);
-      activateAndLaunch();
-    });
-    root.addView(activate);
+    if (Qpair.state != null && Qpair.state.manualActivation) {
+      EditText input = new EditText(this);
+      input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+      input.setSaveEnabled(false);
+      input.setHint("License key");
+      root.addView(input);
+      Button activate = new Button(this);
+      activate.setText("Activate");
+      activate.setOnClickListener(v -> {
+        String license = input.getText().toString().trim();
+        if (license.isEmpty()) {
+          input.setError("License key required");
+          return;
+        }
+        VMStore.saveLicense(this, license);
+        activateAndLaunch();
+      });
+      root.addView(activate);
+    }
     Button retry = new Button(this);
     retry.setText("Retry");
     retry.setOnClickListener(v -> activateAndLaunch());
@@ -74,14 +69,37 @@ public final class QpairGateActivity2 extends Activity {
     setContentView(root);
   }
 
-  private void activateAndLaunch() { new Thread(() -> { boolean ok = Qpair.retryUnlock(this); runOnUiThread(() -> { if (ok) { Intent launch = new Intent(this, QpairActivity.class); launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK); startActivity(launch); } else { Intent license = new Intent(this, QpairGateActivity2.class); license.putExtra(EXTRA_ERROR, Qpair.failureMessage); startActivity(license); } finish(); }); }).start(); } private void restartApp() {
-    Intent launch = new Intent(this, QpairActivity.class);
-    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-    PendingIntent pending = PendingIntent.getActivity(this, 0x5150, launch,
-        PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-    AlarmManager alarms = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-    if (alarms != null) alarms.set(AlarmManager.RTC, System.currentTimeMillis() + 300, pending);
-    finishAffinity();
-    System.exit(0);
+  private static String friendlyMessage(String error) {
+    if (error == null || error.isEmpty()) {
+      return "This app could not activate automatically. Check your connection and retry.";
+    }
+    if (error.startsWith("SETUP:")) {
+      return "This app is not configured for activation yet. Contact the app provider.";
+    }
+    if (error.startsWith("NETWORK:")) {
+      return "Activation is temporarily unavailable. Check your connection and retry.";
+    }
+    if (error.startsWith("INTEGRITY:") || error.startsWith("integrity")) {
+      return "This app could not pass its security checks. Reinstall it from the app provider.";
+    }
+    return "This app could not activate on this device. Contact the app provider.";
+  }
+
+  private void activateAndLaunch() {
+    new Thread(() -> {
+      boolean ok = Qpair.retryUnlock(this);
+      runOnUiThread(() -> {
+        if (ok) {
+          Intent launch = new Intent(this, QpairActivity.class);
+          launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+          startActivity(launch);
+        } else {
+          Intent retry = new Intent(this, QpairGateActivity2.class);
+          retry.putExtra(EXTRA_ERROR, Qpair.failureMessage);
+          startActivity(retry);
+        }
+        finish();
+      });
+    }).start();
   }
 }

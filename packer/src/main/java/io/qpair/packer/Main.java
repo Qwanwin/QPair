@@ -64,6 +64,8 @@ public final class Main {
         o.input = input;
         o.output = stagedPackOutput; o.nativeLink = !opts.containsKey("no-native-link"); o.methodVm = !opts.containsKey("no-method-vm"); o.serverVm = opts.containsKey("server-vm");
         o.appId = appId;
+        o.buildId = UUID.randomUUID().toString();
+        o.manualActivation = registration.manualRegistration;
         o.stubDex = stubDex(opts);
         o.nativeDir = nativeDir(opts);
         o.keystore = opts.containsKey("keystore") ? Path.of(opts.get("keystore")) : null;
@@ -111,10 +113,15 @@ public final class Main {
             System.out.println("WARNING: unsigned output will refuse to run (signature check fails closed).");
         }
         System.out.println();
-        System.out.println("Server registration complete:");
-        System.out.println("  app_id      = " + result.appId);
-        System.out.println("  license_key = " + license + "   (give this to the user)");
-        System.out.println("LICENSE_KEY=" + license);
+        System.out.println("Build registration complete: " + result.buildId);
+        if (registration.manualRegistration) {
+            System.out.println("Server registration complete:");
+            System.out.println("  app_id      = " + result.appId);
+            System.out.println("  license_key = " + license + "   (manual activation override)");
+            System.out.println("LICENSE_KEY=" + license);
+        } else {
+            System.out.println("First app launch activates this build automatically.");
+        }
     }
 
     private static final class SupportLog {
@@ -146,6 +153,9 @@ public final class Main {
         private String safeFailureReason(Exception error) {
             String message = error.getMessage();
             if ("registration configuration".equals(stage)) {
+                if (message != null && message.contains("QPair operator configuration required")) {
+                    return "QPair operator configuration required; see config/release.properties";
+                }
                 if (message != null && message.contains("registration token missing")) {
                     return "registration token missing";
                 }
@@ -330,8 +340,9 @@ public final class Main {
                 "  --debug-sign             sign with the debug key (default)",
                 "  --no-sign                leave unsigned (app will refuse to run)",
                 "  --app-id <id>            server app id (default: package name)",
-                "  Registration requires QPAIR_PACKER_TOKEN and a configured "
-                    + "QPAIR_PACKER_ENDPOINT (or a private local config file).",
+                "  Registration defaults to the release-baked public Supabase config.",
+                "  Optional legacy admin registration: QPAIR_PACKER_TOKEN and "
+                    + "QPAIR_PACKER_ENDPOINT (or private registration.properties).",
                 "  --strict                 strict license/installer checks",
                 "  --require-installer <pkg>",
                 "  --stub-dex <file>        override embedded stub dex",

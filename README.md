@@ -4,8 +4,9 @@ QPair Quick PairIP Protection - `io.qpair.core` / `io.qpair.android`.
 
 PairIP-style shell protection for **ARM Android APK/APKS** only (arm64-v8a + armeabi-v7a; no Linux desktop / x86 target):
 the real code is encrypted with AES-256-GCM, a small stub starts first,
-checks the license through **Supabase** from native (C++) code, and only
-then decrypts and runs the original app. The decryption key is split -
+automatically registers the build during `-f`, and automatically activates
+the first device through **Supabase** on first run. Only then does native
+(C++) code fetch the wrapped key and decrypt the original app. The decryption key is split -
 the server share lives in Supabase, the other share is patched into the
 native library at pack time - so neither the APK alone, nor a leaked
 server response alone, can decrypt the app.
@@ -25,13 +26,14 @@ runtime: QPairApplication.attachBaseContext
            enumerate assets, decrypt signed config, verify native-pinned key + package + signing certificate
               native bootstrap gate rejects a blob whose signing key hash is not pinned
            native integrity VM (tracer/debugger, strict: root/emulator)
-           license from encrypted store (entered once, never in the APK)
-           native Supabase RPC qpair_get_key_v2 (device-bound, wrapped share)
+           if needed: create device keypair, auto-activate against Supabase,
+             verify/decrypt signed device-bound license; store with AndroidKeyStore
+           native Supabase RPC qpair_get_key_v3 (device-bound, daily rotated wrapped share)
            payload key = server share XOR native share
            decrypt dex -> code cache (read-only) -> DexClassLoader
            swap LoadedApk.mClassLoader, create original Application
          QPairQpairActivity -> original launcher
-         (no/invalid license -> QPairQpairGateActivity2, like PairIP)
+         (network/setup/activation failure -> retry screen; no license-entry form)
 ```
 
 ## Layout
@@ -42,7 +44,8 @@ runtime: QPairApplication.attachBaseContext
 | `runtime/src/main/java/io/qpair/core/` | Shared runtime: crypto, signed config, Supabase client, native bridge |
 | `runtime/src/main/java/io/qpair/android/` | Android stub: Application, startup/license activities, provider proxy |
 | `runtime/src/main/cpp/` | Native C++: hidden Supabase link, wrapped-key unwrap, split share, integrity VM |
-| `supabase/schema.sql` | Licenses, device activations, `qpair_get_key_v2` RPC (run in SQL Editor) |
+| `supabase/schema.sql` | Existing licensing/key RPCs, including daily server VM rotation |
+| `supabase/migrations/` + `supabase/functions/` | Zero-setup build registration and signed/encrypted device activation |
 | `sample-android/` | Android sample used by build/VM tests |
 | `tools/` | Native config generator, mock Supabase, emulator VM test |
 | `build.sh` | Builds everything; `.github/workflows/build.yml` runs it + emulator VM test |
@@ -68,9 +71,10 @@ Needs JDK 17+, Python 3, a C++ compiler; Android outputs also need an SDK
 (build-tools + platform) and NDK (`ANDROID_HOME` / `ANDROID_NDK_HOME`).
 
 ```bash
-# Release build: bake your Supabase link hidden into the native libs
+# Official release: bake public Supabase config into the packer/runtime
 QPAIR_SUPABASE_URL=https://<project>.supabase.co \
 QPAIR_SUPABASE_ANON_KEY=<anon/publishable key> \
+QPAIR_ACTIVATION_VERIFY_KEY=<base64-X509-RSA-public-key> \
   ./build.sh
 
 ```
@@ -79,56 +83,78 @@ Outputs: `dist/qpair.jar` (Android packer tool),
 `dist/android/classes.dex` + `dist/android/lib/<abi>/libqpair_native.so`
 (arm64-v8a, armeabi-v7a only), packed samples.
 
-In CI, set repo secrets `QPAIR_SUPABASE_URL` + `QPAIR_SUPABASE_ANON_KEY`
-and re-run the **build** workflow to refresh the release artifact
-(`qpair-release`). The link is XOR-encoded into the native library from
-secrets - it never appears in the repo, logs, Java bytecode or APK strings
-(the build fails if it leaks into an artifact in plaintext).
+The official release must bake the public project URL, publishable/anon key,
+and activation verification public key into `qpair.jar` and the Android
+runtime. These are public identifiers/keys, not secrets. For local builds,
+`config/release.properties` supplies defaults and the environment can
+override them. Placeholder defaults are deliberately rejected by the packer
+with an operator-facing setup error. **Never put a service-role key or the
+activation signing private key in this file, the JAR, or an APK.**
 
 ## Supabase setup
 
-1. Run `supabase/schema.sql` in the Supabase SQL Editor (idempotent;
-   migrates v1, revokes the old unwrapped-key RPC, and creates the
-   service-role-only registration RPC).
-2. Configure the packer's endpoint and an admin/service-role registration
-   token once. The endpoint must be the full
-   `https://<project>.supabase.co/rest/v1/rpc/qpair_register_pack` URL.
-   The token is read from `QPAIR_PACKER_TOKEN` or a private local file:
+The server operator deploys and configures the service once. End users of the
+officially configured packer then need no token, environment variables, or
+license input:
+
+1. Apply `supabase/schema.sql` if provisioning a new project (or ensure its
+   existing licensing schema is present), then apply
+   `supabase/migrations/20261222000000_zero_setup.sql`.
+2. Deploy `register-build` and `activate-license` from `supabase/functions/`
+   with `supabase functions deploy register-build` and
+   `supabase functions deploy activate-license`. Their public invocation is
+   enabled in `supabase/config.toml`; each function validates the public
+   publishable key itself.
+3. Configure Edge Function environment values: `QPAIR_PUBLISHABLE_KEY`
+   (same public key used in the release), `QPAIR_RATE_LIMIT_SALT` (random,
+   at least 32 characters), and
+   `QPAIR_ACTIVATION_SIGNING_KEY` (base64 PKCS#8 RSA private key). Supabase
+   provides `SUPABASE_SERVICE_ROLE_KEY` to Edge Functions; if using a custom
+   deployment, provide that server-only variable there as well. Keep the
+   signing private key and service-role key only in server secrets. Generate
+   a matching keypair once; the public X.509 key is used for release
+   verification:
 
    ```sh
-   install -d -m 700 ~/.config/qpair
-   ${EDITOR:-vi} ~/.config/qpair/registration.properties
-   chmod 600 ~/.config/qpair/registration.properties
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out activation-signing.pem
+   openssl pkcs8 -topk8 -nocrypt -in activation-signing.pem -outform DER | base64 -w0
+   openssl pkey -in activation-signing.pem -pubout -outform DER | base64 -w0
    ```
 
-   File contents:
-
-   ```properties
-   endpoint=https://<project>.supabase.co/rest/v1/rpc/qpair_register_pack
-   token=<Supabase service-role token>
-   ```
-
-   Alternatively, set `QPAIR_PACKER_TOKEN` and `QPAIR_PACKER_ENDPOINT` in
-   the environment. The admin token is only used by the local packer; it is
-   never embedded in the jar, APK or APKS.
-3. Pack with the normal command. Registration is automatic and the command
-   prints the generated activation license only after the server confirms:
+4. Bake the public project URL, publishable/anon key, and matching public
+   verification key into the official release once (for example via
+   `QPAIR_SUPABASE_URL`, `QPAIR_SUPABASE_ANON_KEY`, and
+   `QPAIR_ACTIVATION_VERIFY_KEY` when running `build.sh`, or by updating
+   `config/release.properties`). This is necessary because no client can
+   discover an operator's private Supabase project without some public
+   endpoint configuration. Rebuild and distribute `qpair.jar`.
+5. The end user only runs:
 
    ```sh
    java -jar qpair.jar -f app.apk
    ```
 
-   Registration is idempotent for a repeated request. Missing credentials,
-   an unavailable server or an RPC error fails the command and does not
-   publish a new output artifact. The license itself is stored only as a
-   SHA-256 hash; the server share is stored in its protected license row
-   through the admin-only RPC.
+   The packer registers using a 20-bit proof-of-work, timestamp, nonce, and
+   idempotency key. The server stores the build's server share and returns a
+   signed receipt; registration failures do not publish output. On first
+   launch, the runtime creates an install keypair, sends package/certificate/
+   build bindings and a fresh nonce, then verifies and decrypts a short-lived
+   signed device-bound activation token. The token is encrypted at rest with
+   AndroidKeyStore; subsequent runs refresh through the existing native key
+   RPC and daily rotation/offline-grace behavior.
 
-Licenses support expiry, revocation (`revoked = true`) and a per-license
-device cap (`max_devices`); activations are recorded hashed in
-`qpair_activations`. The anon key is publishable by design - the license
-key is the secret, and tables have RLS with no anon access; only the
-security-definer RPC can read them.
+The old manual/admin registration path remains an optional compatibility
+override for existing operators (`QPAIR_PACKER_TOKEN` plus
+`QPAIR_PACKER_ENDPOINT`, or the existing private `~/.config/qpair/
+registration.properties`). It is not required by the zero-setup path and
+continues to print its manually issued license as before. No service-role
+secret is embedded in any JAR/APK/APKS.
+
+Builds and device activations are rate-limited and audited server-side;
+registration nonces are replay-checked and builds can be revoked by setting
+`qpair_builds.revoked = true` (which revokes their licenses). The new tables
+have RLS enabled and no anon/authenticated access; only service-role Edge
+Functions may call the registration/activation RPCs.
 
 ## Pack an Android APK / APKS
 
@@ -174,8 +200,9 @@ Notes:
   registration status, and warnings. Failures write the stage and a
   sanitized reason when the log directory is writable. It never includes the
   license, server share, passwords, or registration token.
-- First launch shows the license activity; after activation the license is
-  stored encrypted (AndroidKeyStore) and later launches go straight in.
+- First launch activates automatically without a license-entry UI; the
+  signed/encrypted activation token is stored using AndroidKeyStore, and
+  later launches refresh automatically.
   A 72h offline key cache (also KeyStore-encrypted) covers network outages
   unless `--strict` is used.
 - AAB input is not packed directly - build an APK/APKS from it first
@@ -183,10 +210,10 @@ Notes:
 
 ## Test in a VM (emulator)
 
-CI does this on every push: mock Supabase on the host, packed sample APK
-installed in an API 34 emulator, license gate -> wrong license rejected ->
-correct license activates -> original Application/provider/activity run from
-the encrypted payload -> relaunch uses the stored license
+CI does this on every push: mock Supabase on the host, build registration,
+automatic signed/encrypted activation in an API 34 emulator, then verify the
+original Application/provider/activity run from the encrypted payload and
+relaunch uses the stored activation
 (`tools/emulator_test.sh`, workflow job `emulator-vm`).
 
 Locally:
@@ -230,11 +257,16 @@ Stronger than a plain encrypted-dex shell:
 
 Honest limits: this is PairIP-**like**, not PairIP. There is no
 virtualization of the app's own bytecode and no Play Integrity / Play
-licensing integration. Anyone who can run the app on a device they control
-can, with enough effort, instrument it after decryption - the server-side
-license/device/revocation checks are the real gate, and they only work
-while the app must come back online to activate. Keep licenses per-user,
-watch `qpair_activations`, and revoke abuse.
+licensing integration. With no account or user-held secret, the server
+cannot cryptographically distinguish a legitimate owner from anyone else
+holding the packer JAR; that person can register their own builds. Proof of
+work, quotas, package/certificate/build/device binding, short-lived
+licenses, pooling/replay/velocity checks, audit, and revocation raise the
+cost and limit abuse, but are not authenticated licensing or proof of app
+ownership. A rooted or hooked device can ultimately bypass client checks
+and inspect decrypted code. The service-role key and activation signing
+private key never belong in the JAR/APK; only public service configuration
+and verification keys are embedded.
 
 ## Native linkage (PairIP-style ExecuteProgram)
 

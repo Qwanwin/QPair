@@ -2,6 +2,7 @@ package io.qpair.packer;
 
 import io.qpair.core.QpairData;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -11,22 +12,34 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.security.KeyFactory;
+import java.security.MessageDigest;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.Properties;
 import java.util.Set;
 
 final class RegistrationClient {
-  private static final String RPC_PATH = "/rest/v1/rpc/qpair_register_pack";
+  private static final String FUNCTION_PATH = "/functions/v1/register-build";
   private static final Path CONFIG_PATH = Path.of(
       System.getProperty("user.home"), ".config", "qpair", "registration.properties");
 
   static final class Config {
     final URI endpoint;
+    final String publishableKey;
+    final String verifyKey;
     final String token;
+    final boolean manualRegistration;
 
-    Config(URI endpoint, String token) {
+    Config(URI endpoint, String publishableKey, String verifyKey,
+           String token, boolean manualRegistration) {
       this.endpoint = endpoint;
+      this.publishableKey = publishableKey;
+      this.verifyKey = verifyKey;
       this.token = token;
+      this.manualRegistration = manualRegistration;
     }
   }
 
@@ -44,17 +57,36 @@ final class RegistrationClient {
       }
     }
 
-    String token = firstNonBlank(System.getenv("QPAIR_PACKER_TOKEN"),
-        file.getProperty("token"));
-    if (token == null) {
-      throw new IllegalStateException("registration token missing; set QPAIR_PACKER_TOKEN "
-          + "or configure " + CONFIG_PATH);
+    Properties defaults = new Properties();
+    try (InputStream in = RegistrationClient.class
+        .getResourceAsStream("/io/qpair/packer/release.properties")) {
+      if (in != null) defaults.load(in);
     }
     String endpoint = firstNonBlank(System.getenv("QPAIR_PACKER_ENDPOINT"),
-        file.getProperty("endpoint"));
-    if (endpoint == null) {
-      throw new IllegalStateException("registration endpoint missing; set "
-          + "QPAIR_PACKER_ENDPOINT or configure " + CONFIG_PATH);
+        firstNonBlank(file.getProperty("endpoint"), defaults.getProperty("supabase_url")));
+    String publishableKey = firstNonBlank(System.getenv("QPAIR_PACKER_PUBLISHABLE_KEY"),
+        firstNonBlank(System.getenv("QPAIR_SUPABASE_PUBLISHABLE_KEY"),
+            firstNonBlank(System.getenv("QPAIR_SUPABASE_ANON_KEY"),
+                firstNonBlank(file.getProperty("publishable_key"),
+                    defaults.getProperty("publishable_key")))));
+    String verifyKey = firstNonBlank(System.getenv("QPAIR_ACTIVATION_VERIFY_KEY"),
+        firstNonBlank(file.getProperty("activation_verify_key"),
+            defaults.getProperty("activation_verify_key")));
+    String token = firstNonBlank(System.getenv("QPAIR_PACKER_TOKEN"),
+        file.getProperty("token"));
+    boolean manualRegistration = token != null;
+    if (endpoint == null || endpoint.contains("YOUR_PROJECT_REF")) {
+      throw new IllegalStateException("QPair operator configuration required: build the release "
+          + "with the public Supabase project URL in config/release.properties");
+    }
+    if (!manualRegistration
+        && (publishableKey == null || publishableKey.contains("YOUR_SUPABASE_"))) {
+      throw new IllegalStateException("QPair operator configuration required: set the public "
+          + "Supabase publishable key in config/release.properties");
+    }
+    if (!manualRegistration && (verifyKey == null || verifyKey.contains("YOUR_BASE64_"))) {
+      throw new IllegalStateException("QPair operator configuration required: set the activation "
+          + "receipt verification public key in config/release.properties");
     }
     URI uri;
     try {
@@ -69,14 +101,86 @@ final class RegistrationClient {
             || "::1".equals(host));
     if ((!localHttp && !"https".equalsIgnoreCase(scheme)) || host == null
         || uri.getUserInfo() != null || uri.getFragment() != null
-        || uri.getQuery() != null || !uri.getPath().endsWith(RPC_PATH)) {
-      throw new IllegalStateException("registration endpoint must be HTTPS and target "
-          + "the pack registration RPC (HTTP is allowed only on loopback)");
+        || uri.getQuery() != null) {
+      throw new IllegalStateException("registration endpoint must be a Supabase HTTPS URL "
+          + "(HTTP is allowed only on loopback for tests)");
     }
-    return new Config(uri, token);
+    String manualRpcPath = "/rest/v1/rpc/qpair_register_pack";
+    if (!uri.getPath().isEmpty() && !"/".equals(uri.getPath())
+        && !uri.getPath().endsWith(FUNCTION_PATH)
+        && !(manualRegistration && uri.getPath().endsWith(manualRpcPath))) {
+      throw new IllegalStateException("registration endpoint must target "
+          + (manualRegistration ? "the pack registration RPC or " : "") + FUNCTION_PATH);
+    }
+    if (manualRegistration && (uri.getPath().isEmpty() || "/".equals(uri.getPath()))) {
+      uri = URI.create(endpoint.replaceAll("/+$", "") + manualRpcPath);
+    } else if (!manualRegistration && !uri.getPath().endsWith(FUNCTION_PATH)) {
+      uri = URI.create(endpoint.replaceAll("/+$", "") + FUNCTION_PATH);
+    }
+    return new Config(uri, publishableKey, verifyKey, token, manualRegistration);
   }
 
-  static void register(Config config, AndroidPacker.Result result, String license)
+  static void register(Config config, AndroidPacker.Result result, String legacyLicense)
+      throws Exception {
+    if (config.manualRegistration) {
+      registerManual(config, result, legacyLicense);
+      return;
+    }
+    long timestamp = System.currentTimeMillis() / 1000;
+    String nonce = Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(QpairData.randomBytes(24));
+    long proof = proofOfWork(result, timestamp, nonce);
+    String body = "{"
+        + "\"buildId\":" + json(result.buildId) + ","
+        + "\"appId\":" + json(result.appId) + ","
+        + "\"packageName\":" + json(result.packageName) + ","
+        + "\"certSha256\":" + json(result.certSha256) + ","
+        + "\"buildHash\":" + json(result.buildHash) + ","
+        + "\"serverShareB64\":" + json(result.serverShareB64) + ","
+        + "\"programB64\":" + (result.programB64 == null ? "null" : json(result.programB64)) + ","
+        + "\"programHash\":" + (result.programHash == null ? "null" : json(result.programHash)) + ","
+        + "\"timestamp\":" + timestamp + ","
+        + "\"nonce\":" + json(nonce) + ","
+        + "\"proof\":" + proof + "}";
+    HttpClient client = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(10))
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build();
+    IOException networkError = null;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      HttpRequest request = HttpRequest.newBuilder(config.endpoint)
+          .timeout(Duration.ofSeconds(20))
+          .header("Content-Type", "application/json")
+          .header("Authorization", "Bearer " + config.publishableKey)
+          .header(apiKeyHeader(), config.publishableKey)
+          .header("Idempotency-Key", result.buildId)
+          .POST(HttpRequest.BodyPublishers.ofString(body))
+          .build();
+      try {
+        HttpResponse<String> response = client.send(request,
+            HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        int status = response.statusCode();
+        if (status >= 200 && status < 300) {
+          verifyReceipt(config, result, timestamp, nonce, response.body(), localHttp(config));
+          return;
+        }
+        if (status < 500 || attempt == 1) {
+          throw new IllegalStateException("server registration failed (HTTP " + status
+              + "); output was not published");
+        }
+      } catch (IOException failure) {
+        networkError = failure;
+        if (attempt == 1) break;
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException("server registration interrupted; output was not published");
+      }
+    }
+    throw new IllegalStateException("server registration unavailable; output was not published",
+        networkError);
+  }
+
+  private static void registerManual(Config config, AndroidPacker.Result result, String license)
       throws Exception {
     String licenseHash = QpairData.sha256Hex(license.getBytes(StandardCharsets.UTF_8));
     StringBuilder body = new StringBuilder("{")
@@ -123,6 +227,56 @@ final class RegistrationClient {
     }
     throw new IllegalStateException("server registration unavailable; output was not published",
         networkError);
+  }
+
+  private static long proofOfWork(AndroidPacker.Result result, long timestamp, String nonce)
+      throws Exception {
+    MessageDigest sha = MessageDigest.getInstance("SHA-256");
+    for (long counter = 0; counter < 100_000_000L; counter++) {
+      byte[] digest = sha.digest(("qpair-register-v1|" + result.buildId + "|"
+          + result.packageName + "|" + result.certSha256 + "|" + result.buildHash + "|"
+          + timestamp + "|" + nonce + "|" + counter).getBytes(StandardCharsets.UTF_8));
+      if ((digest[0] & 0xff) == 0 && (digest[1] & 0xf0) == 0) return counter;
+    }
+    throw new IllegalStateException("registration proof-of-work could not be completed");
+  }
+
+  private static void verifyReceipt(Config config, AndroidPacker.Result result,
+                                    long timestamp, String nonce, String body,
+                                    boolean allowUnsignedLocal) throws Exception {
+    String signature = jsonString(body, "signature");
+    if (signature == null && allowUnsignedLocal
+        && "1".equals(System.getenv("QPAIR_ALLOW_INSECURE_LOCAL"))) return;
+    if (signature == null) {
+      throw new IllegalStateException("server registration receipt missing");
+    }
+    byte[] keyBytes = Base64.getDecoder().decode(config.verifyKey);
+    var key = KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(keyBytes));
+    Signature verifier = Signature.getInstance("SHA256withRSA");
+    verifier.initVerify(key);
+    verifier.update(receipt(result, timestamp, nonce).getBytes(StandardCharsets.UTF_8));
+    if (!verifier.verify(Base64.getDecoder().decode(signature))) {
+      throw new IllegalStateException("server registration receipt invalid");
+    }
+  }
+
+  private static String receipt(AndroidPacker.Result result, long timestamp, String nonce) {
+    return "qpair-register-v1\n" + result.buildId + "\n" + result.packageName + "\n"
+        + result.certSha256 + "\n" + result.buildHash + "\n" + timestamp + "\n" + nonce;
+  }
+
+  private static boolean localHttp(Config config) {
+    return "http".equalsIgnoreCase(config.endpoint.getScheme())
+        && ("localhost".equalsIgnoreCase(config.endpoint.getHost())
+            || "127.0.0.1".equals(config.endpoint.getHost())
+            || "::1".equals(config.endpoint.getHost()));
+  }
+
+  private static String jsonString(String json, String field) {
+    java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+        "\"" + java.util.regex.Pattern.quote(field) + "\"\\s*:\\s*\"([^\"]*)\"")
+        .matcher(json);
+    return matcher.find() ? matcher.group(1) : null;
   }
 
   private static void requirePrivatePermissions(Path path) throws IOException {

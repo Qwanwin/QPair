@@ -7,7 +7,8 @@ pack -> install -> activate -> run flow without a real Supabase project
 or any production secret.
 
 Environment:
-  QPAIR_MOCK_REG_TOKEN  test-only pack registration token
+  QPAIR_MOCK_REG_TOKEN  optional legacy manual-registration token
+  QPAIR_MOCK_ACTIVATION_SIGNING_KEY test-only PKCS#8 RSA private key (base64)
   QPAIR_MOCK_PORT       listen port (default 8765)
 
 The Android emulator reaches this server on the host via 10.0.2.2;
@@ -19,17 +20,135 @@ import hmac
 import json
 import os
 import secrets
+import subprocess
 import time
+import re
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REG_TOKEN = os.environ.get("QPAIR_MOCK_REG_TOKEN", "")
+PUBLISHABLE_KEY = os.environ.get("QPAIR_MOCK_PUBLISHABLE_KEY",
+                                 "qpair-test-anon-key-not-a-secret")
 PORT = int(os.environ.get("QPAIR_MOCK_PORT", "8765"))
 DEVICES: set[str] = set()
 USED: dict = {}
 REQS: dict = {}
 REGISTRATIONS: dict = {}
 PROGRAMS: dict = {}
+BUILDS: dict = {}
+REGISTRATION_NONCES: dict = {}
+ACTIVATION_NONCES: dict = {}
+BUILD_DEVICES: dict = {}
+ACTIVATION_REQUESTS: dict = {}
+ACTIVATION_ENABLED = True
+
+
+def has_pow(build_id, package, cert, build_hash, timestamp, nonce, proof):
+    preimage = (f"qpair-register-v1|{build_id}|{package}|{cert}|{build_hash}|"
+                f"{timestamp}|{nonce}|{proof}").encode()
+    digest = hashlib.sha256(preimage).digest()
+    return digest[0] == 0 and digest[1] >> 4 == 0
+
+
+def auto_register(req):
+    try:
+        build_id = req["buildId"]
+        app_id = req["appId"]
+        package = req["packageName"]
+        cert = req["certSha256"]
+        build_hash = req["buildHash"]
+        share = base64.b64decode(req["serverShareB64"], validate=True)
+        timestamp = req["timestamp"]
+        nonce = req["nonce"]
+        proof = req["proof"]
+        if (not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", build_id, re.I)
+                or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+", package)
+                or not re.fullmatch(r"[a-f0-9]{64}", cert)
+                or not re.fullmatch(r"[a-f0-9]{64}", build_hash)
+                or len(share) != 32 or abs(time.time() - timestamp) > 300
+                or not re.fullmatch(r"[A-Za-z0-9_-]{32}", nonce)
+                or not has_pow(build_id, package, cert, build_hash, timestamp, nonce, proof)):
+            raise ValueError("invalid registration")
+        previous = BUILDS.get(build_id)
+        if previous is not None:
+            if (previous["app_id"], previous["package"], previous["cert"], previous["build"]) != (
+                    app_id, package, cert, build_hash):
+                raise ValueError("registration conflict")
+            if (previous["key"], previous["program"], previous["program_hash"]) != (
+                    req["serverShareB64"], req.get("programB64"), req.get("programHash")):
+                raise ValueError("registration conflict")
+            return {"registered": True, "buildId": build_id}
+        if nonce in REGISTRATION_NONCES:
+            raise ValueError("replay")
+        if sum(1 for value in BUILDS.values() if value["ip"] == "127.0.0.1") >= 20:
+            raise ValueError("quota")
+        program_b64 = req.get("programB64")
+        program_hash = req.get("programHash")
+        if program_b64 is not None:
+            program = base64.b64decode(program_b64, validate=True)
+            if (len(program) > 2 * 1024 * 1024
+                    or hashlib.sha256(program).hexdigest() != program_hash):
+                raise ValueError("invalid program")
+            PROGRAMS[(app_id, build_hash)] = program_b64
+        REGISTRATION_NONCES[nonce] = time.time()
+        BUILDS[build_id] = {
+            "app_id": app_id, "package": package, "cert": cert, "build": build_hash,
+            "key": req["serverShareB64"], "program": program_b64,
+            "program_hash": program_hash, "ip": "127.0.0.1",
+        }
+        return {"registered": True, "buildId": build_id}
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("invalid registration")
+
+
+def auto_activate(req):
+    try:
+        build_id = req["buildId"]
+        build = BUILDS.get(build_id)
+        timestamp = req["timestamp"]
+        nonce = req["nonce"]
+        device_id = req["deviceId"]
+        device_public = req["devicePublicKey"]
+        if (build is None or abs(time.time() - timestamp) > 300
+                or not re.fullmatch(r"[A-Za-z0-9_-]{32}", nonce)
+                or not re.fullmatch(r"[a-f0-9]{64}", device_id)
+                or (req["appId"], req["packageName"], req["certSha256"], req["buildHash"])
+                != (build["app_id"], build["package"], build["cert"], build["build"])):
+            raise ValueError("activation rejected")
+        if nonce in ACTIVATION_NONCES:
+            raise ValueError("activation replay")
+        devices = BUILD_DEVICES.setdefault(build_id, set())
+        device_hash = hashlib.sha256(device_id.encode()).hexdigest()
+        if device_hash not in devices and len(devices) >= 5:
+            raise ValueError("device cap")
+        now = time.time()
+        reqs = ACTIVATION_REQUESTS.setdefault(device_hash, [])
+        reqs[:] = [at for at in reqs if now - at < 3600]
+        if len(reqs) >= 60:
+            raise ValueError("rate limit")
+        ACTIVATION_NONCES[nonce] = now
+        reqs.append(now)
+        devices.add(device_hash)
+
+        license_key = "QPAIR-AUTO-" + secrets.token_urlsafe(32)
+        license_hash = hashlib.sha256(license_key.encode()).hexdigest()
+        REGISTRATIONS[(build["app_id"], license_hash)] = {
+            "key": build["key"], "cert": build["cert"], "build": build["build"],
+        }
+        helper = os.environ.get("QPAIR_MOCK_JAVA_CLASSPATH", "build/classes")
+        env = os.environ.copy()
+        if not env.get("QPAIR_MOCK_ACTIVATION_SIGNING_KEY"):
+            raise ValueError("mock signer unavailable")
+        args = [
+            "java", "-cp", helper, "QpairTestEnvelope",
+            device_public, nonce, license_key, build_id, build["package"],
+            build["cert"], build["build"], device_id, str(timestamp),
+        ]
+        result = subprocess.run(args, check=True, capture_output=True, text=True,
+                                env=env, timeout=10)
+        return json.loads(result.stdout)
+    except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        raise ValueError("activation rejected")
 
 
 def wrap(app_id, license_key, device_id, share, challenge="", build=""):
@@ -67,28 +186,66 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        global ACTIVATION_ENABLED
         if self.path == "/health":
             self._json(200, {"ok": True, "devices": len(DEVICES)})
+        elif self.path.startswith("/test/activation?enabled="):
+            ACTIVATION_ENABLED = self.path.endswith("enabled=1")
+            self._json(200, {"enabled": ACTIVATION_ENABLED})
         else:
             self._json(404, {"message": "not found"})
 
     def do_POST(self):
-        if self.path not in ("/rest/v1/rpc/qpair_get_key_v3",
-                             "/rest/v1/rpc/qpair_register_pack"):
+        allowed = ("/rest/v1/rpc/qpair_get_key_v3",
+                   "/rest/v1/rpc/qpair_register_pack",
+                   "/functions/v1/register-build",
+                   "/functions/v1/activate-license")
+        if self.path not in allowed:
             self._json(404, {"message": "unknown rpc"})
             return
-        length=min(int(self.headers.get("Content-Length","0") or 0),65536)
+        max_body = 3 * 1024 * 1024 if self.path.startswith("/functions/") else 65536
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            self._json(400, {"code": "invalid_request"})
+            return
+        if length < 2 or length > max_body:
+            self._json(413, {"code": "request_too_large"})
+            return
         try:
             req = json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:
             self._json(400, {"message": "bad json"})
+            return
+        if self.path.startswith("/functions/"):
+            if self.headers.get("apikey") != PUBLISHABLE_KEY:
+                self._json(401, {"code": "client_not_allowed"})
+                return
+            if self.path.endswith("/register-build"):
+                try:
+                    response = auto_register(req)
+                except ValueError as error:
+                    self._json(409 if "replay" in str(error) or "conflict" in str(error)
+                               else 400, {"code": "registration_rejected"})
+                    return
+                self._json(200, response)
+                return
+            if not ACTIVATION_ENABLED:
+                self._json(503, {"code": "service_unavailable"})
+                return
+            try:
+                response = auto_activate(req)
+            except ValueError:
+                self._json(403, {"code": "activation_rejected"})
+                return
+            self._json(200, response)
             return
         if not self.headers.get("apikey"):
             self._json(401, {"message": "missing apikey"})
             return
         if self.path.endswith("qpair_register_pack"):
             auth = self.headers.get("Authorization", "")
-            if (self.headers.get("apikey") != REG_TOKEN
+            if (not REG_TOKEN or self.headers.get("apikey") != REG_TOKEN
                     or not hmac.compare_digest(auth, "Bearer " + REG_TOKEN)):
                 self._json(401, {"message": "registration forbidden"})
                 return
@@ -157,7 +314,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    if not REG_TOKEN:
-        raise SystemExit("set QPAIR_MOCK_REG_TOKEN")
     print(f"mock-license listening on mock host:{PORT}", flush=True)
     ThreadingHTTPServer((os.environ.get("QPAIR_MOCK_HOST","127.0.0.1"),PORT), Handler).serve_forever()
