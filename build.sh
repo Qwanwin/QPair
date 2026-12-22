@@ -167,6 +167,32 @@ cp build/sample-native/arm64-v8a/fake-libqpair.so dist/fake-libqpair.so
 python3 tools/test-native-audit.py dist/sample-qpair-protected.apk; python3 tools/test-tamper.py dist/sample-qpair-protected.apk
   "$BUILD_TOOLS/aapt2" dump badging dist/sample-qpair-protected.apk | head -5
 
+  # sample_kill: APK already carrying an MT-style signature killer.
+  # Packer must recover the stored original Application, restore it,
+  # strip killer classes, and produce a working protected APK.
+  mkdir -p build/sample-kill-classes build/sample-kill-dex
+  find sample-android/src sample-kill/src -name "*.java" > build/sample-kill-sources.txt
+  javac -source 8 -target 8 -cp "$ANDROID_JAR" -d build/sample-kill-classes @build/sample-kill-sources.txt
+  "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --min-api 26 --output build/sample-kill-dex $(find build/sample-kill-classes -name "*.class")
+  "$BUILD_TOOLS/aapt2" link -o build/sample_kill-unsigned.apk -I "$ANDROID_JAR" --manifest sample-kill/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 34
+  python3 - <<PY
+import zipfile
+with zipfile.ZipFile("build/sample_kill-unsigned.apk", "a", zipfile.ZIP_DEFLATED) as apk:
+    apk.write("build/sample-kill-dex/classes.dex", "classes.dex")
+    for abi in ("arm64-v8a", "armeabi-v7a"):
+        apk.write(f"build/sample-native/{abi}/libqpair_sample.so", f"lib/{abi}/libqpair_sample.so", compress_type=zipfile.ZIP_STORED)
+PY
+  "$BUILD_TOOLS/zipalign" -p -f 4 build/sample_kill-unsigned.apk build/sample_kill-aligned.apk
+  "$BUILD_TOOLS/apksigner" sign --ks "$DEBUG_KS" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out build/sample_kill.apk build/sample_kill-aligned.apk
+  rm -rf build/f-test-kill && mkdir -p build/f-test-kill
+  cp dist/qpair.jar build/sample_kill.apk build/f-test-kill/
+  (cd build/f-test-kill && env -u ANDROID_HOME -u ANDROID_SDK_ROOT java -jar qpair.jar -f sample_kill.apk) | tee build/sample-kill-pack.log
+  cp build/f-test-kill/sample_kill-qpair.apk dist/sample-kill-qpair-protected.apk
+  grep -q "signature-killer:.*stored original Application io.qpair.sample.SampleApplication" build/sample-kill-pack.log
+  grep -q "signature-killer: removed" build/sample-kill-pack.log
+  { echo "QPAIR_MOCK_APP_ID=io.qpair.sample"; echo "QPAIR_MOCK_LICENSE=$(sed -n s/^LICENSE_KEY=//p build/sample-kill-pack.log)"; echo "QPAIR_MOCK_KEY_B64=$(sed -n s/^KEY_B64=//p build/sample-kill-pack.log)"; echo "QPAIR_MOCK_EXPECTED_SIG_HASH=$(unzip -p dist/sample-kill-qpair-protected.apk assets/qpair/qp.properties | sed -n s/^cs=//p)"; } > dist/sample-kill-pack.env
+  python3 -c "import zipfile; z=zipfile.ZipFile(\"dist/sample-kill-qpair-protected.apk\"); p=z.read(\"assets/qpair/qp.properties\").decode(); assert \"SampleApplication\" in p, p; assert b\"KillerApplication\" not in z.read(\"classes.dex\"); print(\"sample_kill protected OK, original Application restored\")"
+
   # APKS sample: base.apk + a config split carrying its own dex.
   cat > build/split-manifest.xml <<'XML'
 <?xml version="1.0" encoding="utf-8"?>

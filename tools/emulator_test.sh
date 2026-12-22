@@ -125,4 +125,21 @@ adb shell am start -n io.qpair.sample/io.qpair.core.QpairActivity --es qpair_lic
 sleep 8
 if dump_ui | grep -q QPAIR_SAMPLE_OK; then echo "FAIL: fake libqpair.so opened sample"; exit 1; fi
 echo "fake libqpair.so fail-closed OK"
+echo "sample_kill: signature-killer APK protected by QPair must run with restored Application"
+kill $MOCK_PID 2>/dev/null || true; sleep 1
+set -a; . dist/sample-kill-pack.env; set +a
+QPAIR_MOCK_PORT=8765 QPAIR_MOCK_HOST=0.0.0.0 python3 tools/mock_license.py > build/mock-kill.log 2>&1 &
+MOCK_PID=$!
+for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/health >/dev/null 2>&1 && break; sleep 1; done
+curl -fsS http://127.0.0.1:8765/health
+adb uninstall io.qpair.sample >/dev/null 2>&1 || true
+adb install dist/sample-kill-qpair-protected.apk
+adb logcat -c
+adb shell am start -n io.qpair.sample/io.qpair.core.QpairActivity --es qpair_license "$QPAIR_MOCK_LICENSE" || true
+sleep 10
+adb logcat -d | grep method-vm || true
+if ! dump_ui | grep -q QPAIR_SAMPLE_OK; then echo "FAIL: sample_kill protected APK did not open"; adb logcat -d | tail -n 80; exit 1; fi
+adb logcat -d | grep -q "method-vm vmSample=114" || { echo "FAIL: sample_kill method VM result missing"; adb logcat -d | tail -n 80; exit 1; }
+echo "sample_kill signature-killer recovery OK"
+
 echo "EMULATOR VM TEST OK"

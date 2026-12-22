@@ -175,9 +175,9 @@ final class AndroidPacker {
     }
 
     // Rewrite the base manifest; originals go into the signed vm.
-    BinaryXml.Result rewritten = BinaryXml.rewrite(
+    String recoveredApp = null; if (SignatureKiller.isKiller(base.manifestInfo.originalApplication)) { recoveredApp = SignatureKiller.recover(base.manifestInfo.originalApplication, base.manifestInfo.packageName, base.entries); java.util.Map<String,byte[]> strippedDex = SignatureKiller.stripKillerClasses(base.entries); for (int i = 0; i < base.entries.size(); i++) { PackSupport.Entry en = base.entries.get(i); if (strippedDex.containsKey(en.name)) base.entries.set(i, new PackSupport.Entry(en.name, en.method, strippedDex.get(en.name))); } } BinaryXml.Result rewritten = BinaryXml.rewrite(
         PackSupport.find(base.entries, "AndroidManifest.xml"));
-    String appId = o.appId == null || o.appId.isEmpty()
+    if (recoveredApp != null) rewritten.originalApplication = recoveredApp; String appId = o.appId == null || o.appId.isEmpty()
         ? rewritten.packageName : o.appId;
     PackSupport.VmBundle state = PackSupport.createVm(
         appId, rewritten.packageName, rewritten.originalApplication,

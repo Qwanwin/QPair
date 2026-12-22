@@ -221,3 +221,20 @@ The `.apks` contains the protected `base.apk` plus a generated `toc.pb`
 - Daily rotation rotates the wrapping/authorization key_id and program version; the dex content key itself cannot change daily without re-encrypting dex, so the server only releases it under the current daily entitlement. Strict mode: no cache, current server response required. Non-strict cache: private app storage (SharedPreferences) + AndroidKeyStore AES-GCM, neutral qp names, max 72h (daily expiry + grace), never shared storage, no hardcoded password.
 - Neutral visible names: Qpair/QpairRunner/QpairGate, assets/qpair/qp.*, libqpair.so. Native audit checks strings for backend/RPC/internal/source leaks. Bogus control flow/flattening/instruction substitution is applied selectively in the interpreter; JNI exports remain for QpairRunner methods (documented limit vs only JNI_OnLoad+ExecuteProgram).
 - Tamper: manifest/Application/dex/native/config are bound by signed config + build/cert hashes; virtualized methods genuinely depend on the program, so removing invoke/Qpair classes or replacing Application fails closed. Structural tamper test in tools/test-tamper.py; emulator covers wrong license, resign, fake lib.
+
+## Signature-killer input APKs
+
+If the input APK already carries an MT-style signature killer
+(`bin.mt.signature.KillerApplication` or similar) as its manifest
+Application, the packer does not silently protect the spoofed APK.
+It recovers the real Application the killer stored (manifest
+meta-data, KillerApplication field strings, or assets, validated
+against the Application subclasses actually present in the dex),
+restores it as the QPair original Application, and removes the
+killer classes from the dex when no app code references them.
+If the stored original Application cannot be determined safely
+(missing or ambiguous), packing is refused with a clear
+`signature-killer:` message instead of producing a broken APK.
+`sample_kill` in CI covers this: a signature-killer sample is
+protected, the original Application is restored, killer classes
+are stripped, and the protected APK runs in the emulator.
