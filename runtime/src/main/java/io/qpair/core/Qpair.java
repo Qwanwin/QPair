@@ -89,9 +89,9 @@ public class Qpair extends Application {
   static synchronized boolean retryUnlock(Context context) { if (vmReady) return true; Context app = context.getApplicationContext(); if (!(app instanceof Qpair)) return false; try { ((Qpair) app).loadVm(app); vmReady = true; QpairProvider.initDelegates(); failureMessage = null; if (originalApplication != null) originalApplication.onCreate(); return true; } catch (Throwable t) { failureMessage = t.getMessage() == null ? t.toString() : t.getMessage(); Log.w(TAG, "unlock failed: " + failureMessage); return false; } } private void loadVm(Context base) throws Exception {
     byte[] vmBytes = readAsset(base, "qpair/qp.properties");
     byte[] pubKey = QpairState.decodeBase64(
-        new String(readAsset(base, "qpair/vm.pub"), StandardCharsets.UTF_8));
+        new String(readAsset(base, "qpair/qp.pub"), StandardCharsets.UTF_8));
     byte[] signature = QpairState.decodeBase64(
-        new String(readAsset(base, "qpair/vm.sig"), StandardCharsets.UTF_8));
+        new String(readAsset(base, "qpair/qp.sig"), StandardCharsets.UTF_8));
     state = QpairState.verified(vmBytes, pubKey, signature);
 
     if (!state.packageName.isEmpty() && !state.packageName.equals(base.getPackageName())) {
@@ -452,8 +452,8 @@ final class VMStore {
     try {
       String stored = Base64.encodeToString(encrypt(key), Base64.NO_WRAP);
       prefs(context).edit()
-          .putString("key_cache", stored)
-          .putLong("key_cache_at", System.currentTimeMillis())
+          .putString("qp", stored)
+          .putLong("qp_at", System.currentTimeMillis())
           .commit();
     } catch (Exception ignored) {
       // Cache is best-effort; online fetch already succeeded.
@@ -462,8 +462,8 @@ final class VMStore {
 
   static byte[] cachedKey(Context context) {
     SharedPreferences prefs = prefs(context);
-    long at = prefs.getLong("key_cache_at", 0);
-    String stored = prefs.getString("key_cache", null);
+    long at = prefs.getLong("qp_at", 0);
+    String stored = prefs.getString("qp", null);
     if (stored == null || System.currentTimeMillis() - at > CACHE_TTL_MS) return null;
     try {
       byte[] key = decrypt(Base64.decode(stored, Base64.NO_WRAP));

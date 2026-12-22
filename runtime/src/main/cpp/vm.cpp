@@ -615,7 +615,7 @@ static jobject qvmExecute(JNIEnv* env, int id, jobjectArray args) {
 extern "C" JNIEXPORT jobject JNICALL Java_io_qpair_core_QpairRunner_vmExecuteProgram(JNIEnv* env, jclass, jint id, jobjectArray args) { return qvmExecute(env, id, args); }
 extern "C" JNIEXPORT jboolean JNICALL Java_io_qpair_core_QpairRunner_vmLoadProgram(JNIEnv* env, jclass, jbyteArray program) { if (!program) return JNI_FALSE; jsize n=env->GetArrayLength(program); std::vector<unsigned char> b(n); env->GetByteArrayRegion(program,0,n,(jbyte*)b.data()); return qvmLoadProgram(b.data(), b.size()) ? JNI_TRUE : JNI_FALSE; }
 extern "C" JNIEXPORT jstring JNICALL Java_io_qpair_core_QpairRunner_vmProgramInfo(JNIEnv* env, jclass) { return env->NewStringUTF(g_qvm_info.c_str()); }
-Java_io_qpair_core_QpairRunner_vmFetch(JNIEnv* env, jclass, jstring appId,
+extern "C" JNIEXPORT jbyteArray JNICALL Java_io_qpair_core_QpairRunner_vmFetch(JNIEnv* env, jclass, jstring appId,
                                                  jstring license, jstring deviceId,
                                                  jstring platform, jstring sig, jstring build) {
   if (!vmReady()) {
@@ -629,7 +629,9 @@ Java_io_qpair_core_QpairRunner_vmFetch(JNIEnv* env, jclass, jstring appId,
   std::string url = decodeVm(QPAIR_U2_ENC, QPAIR_U2_LEN) +
                     decodeVm(QPAIR_P2_ENC, QPAIR_P2_LEN);
   std::string k2 = decodeVm(QPAIR_K2_ENC, QPAIR_K2_LEN);
-  std::string json = std::string("{") + "\"" + decodeKey({42,5,59,42,42,5,51,62}) + "\":\"" + jsonEscape(app) + "\"" + "," + "\"" + decodeKey({42,5,54,51,57,63,52,41,63,5,49,63,35}) + "\":\"" + jsonEscape(lic) + "\"" + "," + "\"" + decodeKey({42,5,62,63,44,51,57,63,5,51,62}) + "\":\"" + jsonEscape(device) + "\"" + "," + "\"" + decodeKey({42,5,42,54,59,46,60,53,40,55}) + "\":\"" + jsonEscape(plat) + "\"" + "," + "\"" + decodeKey({42,5,41,51,61,5,50,59,41,50}) + "\":\"" + jsonEscape(sigh) + "\"" + "," + "\"" + decodeKey({42,5,56,47,51,54,62,5,50,59,41,50}) + "\":\"" + jsonEscape(buildh) + "\"}";
+    unsigned char rnd[16]={0}; FILE* uf=fopen("/dev/urandom","rb"); if(uf){(void)fread(rnd,1,16,uf); fclose(uf);} else for(int i=0;i<16;i++) rnd[i]=(unsigned char)(time(nullptr)>>(i%4*8))^(unsigned char)(i*37);
+    std::string challenge; const char* hd2="0123456789abcdef"; for(int i=0;i<16;i++){challenge+=hd2[rnd[i]>>4]; challenge+=hd2[rnd[i]&15];}
+  std::string json = std::string("{") + "\"" + decodeKey({42,5,59,42,42,5,51,62}) + "\":\"" + jsonEscape(app) + "\"" + "," + "\"" + decodeKey({42,5,54,51,57,63,52,41,63,5,49,63,35}) + "\":\"" + jsonEscape(lic) + "\"" + "," + "\"" + decodeKey({42,5,62,63,44,51,57,63,5,51,62}) + "\":\"" + jsonEscape(device) + "\"" + "," + "\"" + decodeKey({42,5,42,54,59,46,60,53,40,55}) + "\":\"" + jsonEscape(plat) + "\"" + "," + "\"" + decodeKey({42,5,41,51,61,5,50,59,41,50}) + "\":\"" + jsonEscape(sigh) + "\"" + "," + "\"" + decodeKey({42,5,56,47,51,54,62,5,50,59,41,50}) + "\":\"" + jsonEscape(buildh) + "\",\"p_c\":\"" + challenge + "\"}";
   HttpResult http = httpPost(env, url, k2, json);
   secureZero(url); secureZero(k2); secureZero(json);
   if (!http.transportOk) {
@@ -670,6 +672,21 @@ Java_io_qpair_core_QpairRunner_vmFetch(JNIEnv* env, jclass, jstring appId,
                (const unsigned char*)deriveMsg.data(), deriveMsg.size(), derive);
     std::vector<unsigned char> streamMsg = nonce;
     streamMsg.push_back(0);
+        std::string echoC, keyId, phash, wpB64, pnB64, sigB64;
+        auto jsonLong = [&](const char* name, long long& out) { std::string pat = std::string("\"") + name + "\":"; size_t pos = http.body.find(pat); if (pos == std::string::npos) return false; try { out = std::stoll(http.body.substr(pos + pat.size())); } catch (...) { return false; } return true; };
+        long long serverTime = 0, expiresAt = 0, graceUntil = 0;
+        if (!jsonStringField(http.body, "c", echoC) || echoC != challenge || !jsonStringField(http.body, "k", keyId) || keyId.rfind("qp-", 0) != 0 || !jsonLong("t", serverTime) || !jsonLong("e", expiresAt) || !jsonLong("g", graceUntil) || graceUntil < expiresAt || expiresAt <= serverTime || !jsonStringField(http.body, "ph", phash) || !jsonStringField(http.body, "s", sigB64)) { setError("NETWORK: unsigned or stale server response"); return nullptr; }
+        std::string canon = challenge + "|" + keyId + "|" + std::to_string(serverTime) + "|" + std::to_string(expiresAt) + "|" + std::to_string(graceUntil) + "|" + phash + "|" + wrappedB64;
+        unsigned char sigMac[32]; hmacSha256(derive, 32, (const unsigned char*)canon.data(), canon.size(), sigMac);
+        std::vector<unsigned char> sigBytes; if (!base64Decode(sigB64, sigBytes) || sigBytes.size() != 32 || memcmp(sigBytes.data(), sigMac, 32) != 0) { setError("NETWORK: bad server signature"); return nullptr; }
+        g_qpairKeyId = keyId; g_qpairServerTime = serverTime; g_qpairGraceUntil = graceUntil;
+        if (jsonStringField(http.body, "wp", wpB64) && !wpB64.empty() && jsonStringField(http.body, "pn", pnB64)) {
+            std::vector<unsigned char> wp, pn; if (!base64Decode(wpB64, wp) || !base64Decode(pnB64, pn) || pn.empty()) { setError("NETWORK: bad program"); return nullptr; }
+            std::vector<unsigned char> prog = wp;
+            for (size_t off = 0; off < prog.size(); off += 32) { std::vector<unsigned char> msg = pn; uint32_t ctr = (uint32_t)(off / 32); msg.push_back((ctr >> 24) & 255); msg.push_back((ctr >> 16) & 255); msg.push_back((ctr >> 8) & 255); msg.push_back(ctr & 255); unsigned char blk[32]; hmacSha256(derive, 32, msg.data(), msg.size(), blk); for (size_t i = 0; i < 32 && off + i < prog.size(); i++) prog[off + i] ^= blk[i]; }
+            unsigned char digest[32]; sha256(prog.data(), prog.size(), digest); std::string hex; const char* hd = "0123456789abcdef"; for (int i = 0; i < 32; i++) { hex += hd[digest[i] >> 4]; hex += hd[digest[i] & 15]; }
+            if (hex != phash || !qvmLoadProgram(prog.data(), prog.size())) { setError("NETWORK: program hash mismatch"); return nullptr; }
+        }
     unsigned char stream[32];
     hmacSha256(derive, 32, streamMsg.data(), streamMsg.size(), stream);
     serverShare.resize(32);

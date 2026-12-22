@@ -163,6 +163,7 @@ cp build/sample.apk build/f-test-apk2apks/app.apk
 test -f build/f-test-apk2apks/app-qpair.apks
 cp build/f-test-apk2apks/app-qpair.apks dist/sample-qpair-protected-from-apk.apks
 python3 tools/test-native-link.py dist/sample-qpair-protected.apk dist/sample-qpair-protected-from-apk.apks build/sample-native/arm64-v8a/fake-libqpair.so
+python3 tools/test-native-audit.py dist/sample-qpair-protected.apk; python3 tools/test-tamper.py dist/sample-qpair-protected.apk
   "$BUILD_TOOLS/aapt2" dump badging dist/sample-qpair-protected.apk | head -5
 
   # APKS sample: base.apk + a config split carrying its own dex.

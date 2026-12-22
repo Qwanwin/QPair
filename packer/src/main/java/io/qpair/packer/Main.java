@@ -41,6 +41,22 @@ public final class Main {
         AndroidPacker.Result result = AndroidPacker.pack(o);
         if (wantApks) { ApksWriter.write(packOutput, output); Files.deleteIfExists(packOutput); System.out.println("[qpair] apks: " + output + " (base.apk + toc.pb)"); }
         for (String warning : result.warnings) System.out.println("WARNING: " + warning);
+        if (o.serverVm && result.programB64 != null) {
+            java.nio.file.Path reg = output.resolveSibling("qpair-registration.json");
+            String json = "{\"app_id\":\"" + result.appId + "\",\"build_hash\":\"" + result.buildHash + "\",\"program_b64\":\"" + result.programB64 + "\",\"program_hash\":\"" + result.programHash + "\"}";
+            java.nio.file.Files.writeString(reg, json);
+            java.nio.file.Path sql = output.resolveSibling("qpair-registration.sql");
+            String q = String.valueOf((char)39);
+            java.nio.file.Files.writeString(sql, "insert into public.qpair_programs(app_id,build_hash,program_b64,program_hash) values (" + q + result.appId + q + "," + q + result.buildHash + q + "," + q + result.programB64 + q + "," + q + result.programHash + q + ") on conflict (app_id,build_hash) do update set program_b64=excluded.program_b64, program_hash=excluded.program_hash, updated_at=now();\n");
+            System.out.println("QPair server registration: " + reg + " / " + sql);
+            String token = System.getenv("QPAIR_PACKER_TOKEN"); String endpoint = System.getenv("QPAIR_PACKER_ENDPOINT");
+            if (token != null && endpoint != null) {
+                var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(endpoint)).header("Content-Type","application/json").header("X-QPair-Packer-Token", token).POST(java.net.http.HttpRequest.BodyPublishers.ofString(json)).build();
+                var resp = java.net.http.HttpClient.newHttpClient().send(req, java.net.http.HttpResponse.BodyHandlers.ofString());
+                System.out.println("QPair packer registration upload HTTP " + resp.statusCode());
+                if (resp.statusCode() >= 300) throw new IllegalStateException("packer registration upload failed");
+            }
+        }
         System.out.println("packed " + input + " -> " + output
                 + " (package " + result.packageName + ", "
                 + (result.signed ? "signed" : "UNSIGNED") + ")");

@@ -22,7 +22,7 @@ import secrets
 import sys
 from urllib.parse import urlparse
 
-RPC_PATH = "/rest/v1/rpc/qpair_get_key_v2"
+RPC_PATH = "/rest/v1/rpc/qpair_get_key_v3"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "10.0.2.2", "::1"}
 
 

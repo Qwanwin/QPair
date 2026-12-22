@@ -17,6 +17,7 @@ import java.security.cert.Certificate;
 import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -65,7 +66,7 @@ final class AndroidPacker {
 
   static final class Result {
     String serverShareB64;
-    String packageName;
+    String packageName; String appId; String buildHash; String programB64; String programHash;
     boolean signed;
     final List<String> warnings = new ArrayList<>();
   }
@@ -79,7 +80,7 @@ final class AndroidPacker {
   }
 
   private AndroidPacker() {}
-    private static boolean nativeLinkEnabled = true; private static boolean methodVmEnabled = true; private static boolean serverVmEnabled; private static byte[] methodProgram; private static List<String> methodVmDone = List.of(); private static List<String> nativeWarnings = new ArrayList<>();
+    private static boolean nativeLinkEnabled = true; private static boolean methodVmEnabled = true; private static boolean serverVmEnabled; private static byte[] methodProgram; private static String lastBuildHash; private static List<String> methodVmDone = List.of(); private static List<String> nativeWarnings = new ArrayList<>();
 
   static Result pack(Options o) throws Exception {
     if (o.stubDex == null || !Files.exists(o.stubDex)) {
@@ -211,7 +212,7 @@ final class AndroidPacker {
       Files.write(o.output, PackSupport.writeZip(outputEntries));
     }
     QpairCrypto.wipe(vmKey, nativeShare, serverShare);
-    return result;
+    result.appId = appId; result.buildHash = lastBuildHash; if (methodProgram != null) { result.programB64 = Base64.getEncoder().encodeToString(methodProgram); result.programHash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(methodProgram)); } return result;
   }
 
   private static String label(ApkInput apk) {
@@ -283,9 +284,9 @@ final class AndroidPacker {
     if (state != null) {
       out.add(new PackSupport.Entry("assets/qpair/qp.properties",
           ZipEntry.DEFLATED, state.state));
-      out.add(new PackSupport.Entry("assets/qpair/vm.pub",
+      out.add(new PackSupport.Entry("assets/qpair/qp.pub",
           ZipEntry.DEFLATED, state.pub.getBytes(StandardCharsets.UTF_8)));
-      out.add(new PackSupport.Entry("assets/qpair/vm.sig",
+      out.add(new PackSupport.Entry("assets/qpair/qp.sig",
           ZipEntry.DEFLATED, state.sig.getBytes(StandardCharsets.UTF_8)));
     }
     if (methodProgram != null && !serverVmEnabled) out.add(new PackSupport.Entry("assets/qpair/qp.bin", ZipEntry.DEFLATED, QpairCrypto.encrypt(vmKey, methodProgram, "vm-program")));
@@ -485,7 +486,7 @@ final class PackSupport {
         sb.append("ol=").append(originalLauncher).append("\n");
         sb.append("of=").append(originalAppComponentFactory).append("\n");
     sb.append("cs=").append(certSha256).append('\n');
-        sb.append("bh=").append(QpairCrypto.sha256Hex((packageName+"|"+originalApplication+"|"+String.join(",",vmEntries)).getBytes(java.nio.charset.StandardCharsets.UTF_8))).append('\n');
+        lastBuildHash = QpairCrypto.sha256Hex((packageName+"|"+originalApplication+"|"+String.join(",",vmEntries)).getBytes(java.nio.charset.StandardCharsets.UTF_8)); sb.append("bh=").append(lastBuildHash).append('\n');
     sb.append("ri=").append(requiredInstaller).append('\n');
     sb.append("st=").append(strict ? "1" : "0").append('\n');
     sb.append("mv=").append(serverVmEnabled ? "server" : methodVmEnabled ? "asset" : "none").append("\n"); sb.append("vm=").append(String.join(",", vmEntries)).append('\n');

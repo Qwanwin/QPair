@@ -212,3 +212,12 @@ java -jar qpair.jar -f app.apk -o out.apks   # same, explicit output
 
 The `.apks` contains the protected `base.apk` plus a generated `toc.pb`
 (one universal variant, module `base`), ready for split installers.
+
+## Method VM, server program, daily rotation, anti-pooling
+
+- Packer virtualizes suitable static pure-computation methods (dexlib2 shaded into qpair.jar); unsupported methods fall back unchanged with a log. Stubs call the neutral QpairRunner.invoke and native ExecuteProgram/interpreter runs the QVM1 program. Sample vmSample(7,5) must log 114.
+- Default: encrypted program asset assets/qpair/qp.bin. --server-vm: no program in APK; packer writes qpair-registration.json/.sql next to output (no service-role key in jar) and optionally uploads with QPAIR_PACKER_TOKEN + QPAIR_PACKER_ENDPOINT. Apply SQL with operator credentials into qpair_programs.
+- Server v3 (qpair_get_key_v3, mock + supabase/schema.sql): one-time challenge (5 min, replay rejected), signed response bound to challenge/key_id/server_time/expiry/grace/program hash/wrapped key, daily UTC key_id qp-YYYYMMDD-v1, expiry at UTC day end, 48h offline grace, quota 60/hour/license+device, pooling flag >10 devices/day/license. Server is entitlement authority; device/cert/build/license are verified server-side in v2 core called by v3.
+- Daily rotation rotates the wrapping/authorization key_id and program version; the dex content key itself cannot change daily without re-encrypting dex, so the server only releases it under the current daily entitlement. Strict mode: no cache, current server response required. Non-strict cache: private app storage (SharedPreferences) + AndroidKeyStore AES-GCM, neutral qp names, max 72h (daily expiry + grace), never shared storage, no hardcoded password.
+- Neutral visible names: Qpair/QpairRunner/QpairGate, assets/qpair/qp.*, libqpair.so. Native audit checks strings for backend/RPC/internal/source leaks. Bogus control flow/flattening/instruction substitution is applied selectively in the interpreter; JNI exports remain for QpairRunner methods (documented limit vs only JNI_OnLoad+ExecuteProgram).
+- Tamper: manifest/Application/dex/native/config are bound by signed config + build/cert hashes; virtualized methods genuinely depend on the program, so removing invoke/Qpair classes or replacing Application fails closed. Structural tamper test in tools/test-tamper.py; emulator covers wrong license, resign, fake lib.

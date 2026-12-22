@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local mock of the Supabase qpair_get_key_v2 RPC, for VM/emulator tests.
+"""Local mock of the Supabase qpair_get_key_v3 RPC, for VM/emulator tests.
 
 Implements the exact wire protocol of supabase/schema.sql (device-bound
 HMAC wrapping) with one in-memory license, so CI can test the full
@@ -21,6 +21,8 @@ import hmac
 import json
 import os
 import secrets
+import time
+from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP_ID = os.environ.get("QPAIR_MOCK_APP_ID", "")
@@ -29,19 +31,32 @@ EXPECTED_SIG = os.environ.get("QPAIR_MOCK_EXPECTED_SIG_HASH", "").lower()
 KEY_B64 = os.environ.get("QPAIR_MOCK_KEY_B64", "")
 PORT = int(os.environ.get("QPAIR_MOCK_PORT", "8765"))
 DEVICES: set[str] = set()
+USED: dict = {}
+REQS: dict = {}
 
 
-def wrap(app_id: str, license_key: str, device_id: str, share: bytes) -> dict:
+def wrap(app_id, license_key, device_id, share, challenge=""):
     nonce = secrets.token_bytes(16)
-    derive = hmac.new(license_key.encode(), f"{app_id}|{device_id}".encode(),
-                      hashlib.sha256).digest()
-    stream = hmac.new(derive, nonce + b"\x00", hashlib.sha256).digest()
+    derive = hmac.new(license_key.encode(), f"{app_id}|{device_id}".encode(), hashlib.sha256).digest()
+    stream = hmac.new(derive, nonce + bytes([0]), hashlib.sha256).digest()
     wrapped = bytes(a ^ b for a, b in zip(share, stream))
-    return {
-        "wrapped_key_b64": base64.b64encode(wrapped).decode(),
-        "nonce_b64": base64.b64encode(nonce).decode(),
-        "expires_at": None,
-    }
+    now = datetime.now(timezone.utc)
+    day_end = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    key_id = "qp-" + now.strftime("%Y%m%d") + "-v1"
+    server_time = int(now.timestamp()); expires_at = int(day_end.timestamp()); grace_until = expires_at + 172800
+    program = b""
+    pf = os.environ.get("QPAIR_MOCK_PROGRAM_FILE", "")
+    if pf and os.path.exists(pf): program = open(pf, "rb").read()
+    elif os.environ.get("QPAIR_MOCK_PROGRAM_B64"): program = base64.b64decode(os.environ["QPAIR_MOCK_PROGRAM_B64"])
+    pnonce = secrets.token_bytes(16); pwrap = b""
+    if program:
+        st = b"".join(hmac.new(derive, pnonce + i.to_bytes(4, "big"), hashlib.sha256).digest() for i in range((len(program)+31)//32))
+        pwrap = bytes(a ^ b for a, b in zip(program, st))
+    phash = hashlib.sha256(program).hexdigest() if program else ""
+    wb = base64.b64encode(wrapped).decode()
+    canon = "|".join([challenge, key_id, str(server_time), str(expires_at), str(grace_until), phash, wb])
+    sig = base64.b64encode(hmac.new(derive, canon.encode(), hashlib.sha256).digest()).decode()
+    return {"wrapped_key_b64": wb, "nonce_b64": base64.b64encode(nonce).decode(), "expires_at": expires_at, "challenge": challenge, "key_id": key_id, "server_time": server_time, "grace_until": grace_until, "program_hash": phash, "wrapped_program_b64": base64.b64encode(pwrap).decode() if program else "", "program_nonce_b64": base64.b64encode(pnonce).decode() if program else "", "sig_b64": sig, "c": challenge, "k": key_id, "t": server_time, "e": expires_at, "g": grace_until, "ph": phash, "wp": base64.b64encode(pwrap).decode() if program else "", "pn": base64.b64encode(pnonce).decode() if program else "", "s": sig}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -63,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"message": "not found"})
 
     def do_POST(self):
-        if self.path != "/rest/v1/rpc/qpair_get_key_v2":
+        if self.path != "/rest/v1/rpc/qpair_get_key_v3":
             self._json(404, {"message": "unknown rpc"})
             return
         length=min(int(self.headers.get("Content-Length","0") or 0),65536)
@@ -91,6 +106,18 @@ class Handler(BaseHTTPRequestHandler):
         if app_id != APP_ID or not hmac.compare_digest(license_key, LICENSE):
             self._json(401, {"message": "invalid license"})
             return
+        challenge = str(body.get("p_c") or body.get("p_challenge") or "")
+        if len(challenge) < 16:
+            self._json(400, {"message": "challenge required"}); return
+        now = time.time()
+        for k in [k for k,v in USED.items() if now-v >= 300]: del USED[k]
+        if challenge in USED:
+            self._json(409, {"message": "challenge replay"}); return
+        USED[challenge] = now
+        qk = license_key + "|" + device_id
+        REQS[qk] = [t for t in REQS.get(qk, []) if now-t < 3600] + [now]
+        if len(REQS[qk]) > 60:
+            self._json(429, {"message": "quota exceeded"}); return
         share = base64.b64decode(KEY_B64)
         if len(share) != 32:
             self._json(500, {"message": "mock key misconfigured"})
@@ -99,7 +126,7 @@ class Handler(BaseHTTPRequestHandler):
         print(f"mock-license: activated app={app_id} "
               f"platform={req.get('p_platform', '')} devices={len(DEVICES)}",
               flush=True)
-        self._json(200, wrap(app_id, license_key, device_id, share))
+        self._json(200, wrap(app_id, license_key, device_id, share, challenge))
 
 
 if __name__ == "__main__":
