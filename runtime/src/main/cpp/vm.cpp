@@ -594,18 +594,18 @@ static jobject qvmExecute(JNIEnv* env, int id, jobjectArray args) {
   else { long long x,y; bool lit=op.find("_LIT")!=std::string::npos||op=="RSUB_INT";
    bool two=op.find("_2ADDR")!=std::string::npos;
    x=two?R(ins.a):R(ins.b); y=lit?ins.c:(two?R(ins.b):R(ins.c)); long long r=0;
-   if(op.find("ADD")!=std::string::npos) r=(x^y)+2*(x&y); // instruction substitution
-   else if(op.find("RSUB")!=std::string::npos) r=y-x;
-   else if(op.find("SUB")!=std::string::npos) r=x-y;
-   else if(op.find("MUL")!=std::string::npos) r=x*y;
-   else if(op.find("DIV")!=std::string::npos) r=y==0?0:x/y;
-   else if(op.find("REM")!=std::string::npos) r=y==0?0:x%y;
-   else if(op.find("AND")!=std::string::npos) r=x&y;
-   else if(op.find("XOR")!=std::string::npos) r=x^y;
-   else if(op.find("OR")!=std::string::npos) r=x|y;
-   else if(op.find("SHL")!=std::string::npos) r=x<<(y&63);
-   else if(op.find("USHR")!=std::string::npos) r=(long long)((unsigned long long)x>>(y&63));
-   else if(op.find("SHR")!=std::string::npos) r=x>>(y&63);
+   if(op.rfind("ADD_",0)==0) r=(x^y)+2*(x&y); // instruction substitution
+   else if(op.rfind("RSUB_",0)==0) r=y-x;
+   else if(op.rfind("SUB_",0)==0) r=x-y;
+   else if(op.rfind("MUL_",0)==0) r=x*y;
+   else if(op.rfind("DIV_",0)==0) r=y==0?0:x/y;
+   else if(op.rfind("REM_",0)==0) r=y==0?0:x%y;
+   else if(op.rfind("AND_",0)==0) r=x&y;
+   else if(op.rfind("XOR_",0)==0) r=x^y;
+   else if(op.rfind("OR_",0)==0) r=x|y;
+   else if(op.rfind("SHL_",0)==0) r=x<<(y&63);
+   else if(op.rfind("USHR_",0)==0) r=(long long)((unsigned long long)x>>(y&63));
+   else if(op.rfind("SHR_",0)==0) r=x>>(y&63);
    else { setError("VM: unsupported opcode"); return nullptr; }
    R(ins.a)=op.find("_INT")!=std::string::npos?(int)r:r; }
   pc=next; }
