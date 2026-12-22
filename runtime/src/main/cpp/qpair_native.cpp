@@ -33,7 +33,6 @@
 #include "qpair_config.h"  // generated, gitignored - see tools/gen_native_config.py
 
 #include <unistd.h>
-#endif
 #if defined(__ANDROID__)
 #include <sys/system_properties.h>
 #endif
@@ -302,7 +301,6 @@ HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& anon
   result.transportOk = result.status > 0;
   secureZero(resp);
   return result;
-}
 }
 
 int tracerPid() {
