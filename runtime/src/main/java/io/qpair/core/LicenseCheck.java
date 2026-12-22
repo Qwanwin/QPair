@@ -24,7 +24,7 @@ public final class LicenseCheck {
     }
     if (!VMRunner.check()) {
       throw new IllegalStateException(
-          "CONFIG: no License link baked into the native library; rebuild with "
+          "VM: no license link; rebuild"
               + "VM: no license link; rebuild");
     }
     long[] backoffMs = {0, 500, 1500};
