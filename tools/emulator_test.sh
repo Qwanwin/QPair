@@ -97,7 +97,7 @@ adb shell am start -n "$PKG/io.qpair.core.QpairActivity"
 wait_for_log 'QPAIR_SAMPLE_OK'
 
 echo "anti signature-kill: server rejects wrong sig hash"
-code=$(curl -s -o /dev/null -w %{http_code} -X POST http://127.0.0.1:8765/rest/v1/rpc/qpair_get_key_v2 -H "Content-Type: application/json" -d "{\"p_app_id\":\"$QPAIR_MOCK_APP_ID\",\"p_license_key\":\"$QPAIR_MOCK_LICENSE\",\"p_sig_hash\":\"deadbeef\"}")
+code=$(curl -s -o /dev/null -w %{http_code} -X POST http://127.0.0.1:8765/rest/v1/rpc/qpair_get_key_v3 -H "Content-Type: application/json" -d "{\"p_app_id\":\"$QPAIR_MOCK_APP_ID\",\"p_license_key\":\"$QPAIR_MOCK_LICENSE\",\"p_sig_hash\":\"deadbeef\"}")
 [ "$code" = 401 ] || { echo "FAIL: server accepted wrong sig hash ($code)"; exit 1; }
 echo "anti signature-kill: re-signed protected APK must fail closed"
 APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
