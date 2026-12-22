@@ -283,6 +283,7 @@ class Handler(BaseHTTPRequestHandler):
         build=req.get("p_build_hash","")
         license_hash = hashlib.sha256(license_key.encode()).hexdigest()
         registration = REGISTRATIONS.get((app_id, license_hash))
+        print(f"mock get_key app={app_id!r} lic_hash={license_hash[:12]} lic_len={len(license_key)} dev_len={len(device_id)} sig={sig[:12]} build={build[:12]} reg={None if registration is None else (registration['cert'][:12], registration['build'][:12])} known={[(a,h[:12]) for a,h in REGISTRATIONS]}", flush=True)
         if len(device_id)<16 or len(device_id)>128:
             self._json(401,{"message":"invalid license"}); return
         for h in (sig,build):
