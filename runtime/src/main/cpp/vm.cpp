@@ -498,7 +498,6 @@ Java_io_qpair_core_QpairRunner_vmNativeToken(JNIEnv* env, jclass,
   return env->NewStringUTF(hexOf(tokenBytes, 32).c_str());
 }
 
-JNIEXPORT jbyteArray JNICALL
 // ---- Method VM (ExecuteProgram program interpreter) ----
 // Program format QVM1 from MethodVirtualizer. Registers hold int64 or
 // jobject (global refs for strings/objects). Bogus control flow is
@@ -508,7 +507,7 @@ JNIEXPORT jbyteArray JNICALL
 struct QVmInsn { std::string op; long long a=0,b=0,c=0; std::string s; };
 struct QVmMethod { int id=0; int regs=0; std::vector<std::string> params; std::string ret; std::vector<QVmInsn> insns; };
 static std::vector<QVmMethod> g_qvm_methods;
-static std::string g_qvm_info;
+static std::string g_qvm_info; static std::string g_qpairKeyId; static long long g_qpairServerTime=0; static long long g_qpairGraceUntil=0;
 static volatile unsigned g_qvm_opaque = 0x9e3779b9u;
 static inline bool qvmOpaqueTrue() { unsigned x=g_qvm_opaque; x^=x<<13; x^=x>>17; x^=x<<5; g_qvm_opaque=x; return (x&1u)==(x&1u); }
 struct QVmReader { const unsigned char* p; size_t n; size_t i=0;
