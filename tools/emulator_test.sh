@@ -117,7 +117,7 @@ echo "fake libqpair.so: ExecuteProgram-only stub must fail closed"
 python3 -c "import zipfile; src=zipfile.ZipFile('dist/sample-qpair-protected.apk'); out=zipfile.ZipFile('/tmp/sample-fake-lib.apk','w'); [out.writestr(i, open('dist/fake-libqpair.so','rb').read() if i.filename.endswith('/libqpair.so') else src.read(i.filename)) for i in src.infolist() if not i.filename.startswith('META-INF/')]; out.close()"
 ZIPALIGN=$(ls $ANDROID_HOME/build-tools/*/zipalign 2>/dev/null | sort -V | tail -1)
 [ -n "$ZIPALIGN" ] && "$ZIPALIGN" -p -f 4 /tmp/sample-fake-lib.apk /tmp/sample-fake-lib-aligned.apk && mv /tmp/sample-fake-lib-aligned.apk /tmp/sample-fake-lib.apk || true
-"$APKSIGNER" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out /tmp/sample-fake-lib-signed.apk /tmp/sample-fake-lib.apk
+"$APKSIGNER" sign --ks dist/qpair-test.jks --ks-pass pass:qpair-ci-test --key-pass pass:qpair-ci-test --ks-key-alias qpair --out /tmp/sample-fake-lib-signed.apk /tmp/sample-fake-lib.apk
 adb uninstall io.qpair.sample >/dev/null 2>&1 || true
 adb install /tmp/sample-fake-lib-signed.apk
 adb logcat -c
