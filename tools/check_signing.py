@@ -4,7 +4,8 @@ from pathlib import Path
 apksigner, targets = sys.argv[1], sys.argv[2:]
 
 def check(apk, label):
-    out = subprocess.run([apksigner, 'verify', '--verbose', str(apk)], capture_output=True, text=True)
+    # --min-sdk-version 21: default verify uses manifest minSdk (26) and reports v1 false even when JAR signing is present
+    out = subprocess.run([apksigner, 'verify', '--verbose', '--min-sdk-version', '21', str(apk)], capture_output=True, text=True)
     text = out.stdout + out.stderr
     print(label)
     with zipfile.ZipFile(apk) as z:
