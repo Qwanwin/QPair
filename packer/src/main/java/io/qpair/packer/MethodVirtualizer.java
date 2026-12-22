@@ -110,7 +110,7 @@ final class MethodVirtualizer {
   for (int i = 0; i < insns.size(); i++) { addrToIndex.put(addr, i); addr += insns.get(i).getCodeUnits(); }
   addr = 0;
   for (Instruction ins : insns) {
-   writeString(out, ins.getOpcode().name());
+   writeString(out, ins.getOpcode().name()); System.out.println("method-vm insn "+ins.getOpcode().name()+" regs="+m.getImplementation().getRegisterCount());
    if (ins instanceof ThreeRegisterInstruction) { ThreeRegisterInstruction t=(ThreeRegisterInstruction)ins; writeVarint(out,t.getRegisterA()); writeVarint(out,t.getRegisterB()); writeVarint(out,t.getRegisterC()); }
    else if (ins instanceof TwoRegisterInstruction) { TwoRegisterInstruction t=(TwoRegisterInstruction)ins; writeVarint(out,t.getRegisterA()); writeVarint(out,t.getRegisterB());
     if (ins instanceof NarrowLiteralInstruction) writeSVarint(out, ((NarrowLiteralInstruction)ins).getNarrowLiteral());
