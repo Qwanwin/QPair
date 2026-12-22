@@ -1,7 +1,7 @@
 package io.qpair.packer;
 import java.io.*;import java.nio.charset.StandardCharsets;import java.nio.file.*;import java.util.*;
 import org.jf.dexlib2.*;import org.jf.dexlib2.iface.*;import org.jf.dexlib2.immutable.*;
-/** Signature-killer (MT KillerApplication) handling: recover the real
+/** Signature-killer (MT killer Application) handling: recover the real
  * Application the killer stored, restore it as the QPair original, and
  * drop killer classes when nothing else references them. If the real
  * Application cannot be determined safely, packing is refused with a
@@ -48,7 +48,7 @@ final class SignatureKiller {
   if (apps.size() == 1) { String type = apps.iterator().next(); String r = type.substring(1, type.length() - 1).replace("/", ".");
    System.out.println("[qpair] signature-killer: " + killerApp + " detected; only Application subclass is " + r + "; restoring it"); return r; }
   if (apps.isEmpty() && storedBase) { System.out.println("[qpair] signature-killer: " + killerApp + " stored android.app.Application; restoring it"); return "android.app.Application"; }
-  throw new IOException("signature-killer: " + killerApp + " detected but the original Application it stored was not found in manifest metadata, KillerApplication fields, or assets (Application subclasses found: " + apps.size() + "); refusing to protect a signature-spoofed APK that would break silently. Remove the signature killer or restore the original Application first.");
+  throw new IOException("signature-killer: " + killerApp + " detected but the original Application it stored was not found in manifest metadata, killer Application fields, or assets (Application subclasses found: " + apps.size() + "); refusing to protect a signature-spoofed APK that would break silently. Remove the signature killer or restore the original Application first.");
  }
  private static boolean isApplication(String type, Map<String,String> supers) {
   Set<String> seen = new HashSet<>(); String cur = type;
