@@ -17,27 +17,26 @@ jobs:
             k,v=l.strip().split('=',1);cfg[k]=v
           base=cfg['supabase_url']+'/functions/v1/'
           key=cfg['publishable_key']
-          def post(fn,name,body):
+          def post(fn,name,body,extra=None):
            h={'Content-Type':'application/json','apikey':key,'Authorization':'Bearer '+key}
+           if extra:h.update(extra)
            req=urllib.request.Request(base+fn,data=json.dumps(body).encode(),headers=h,method='POST')
            try:
             with urllib.request.urlopen(req,timeout=25) as r:
-             d=r.read();print(name,r.status,d[:800],flush=True);return r.status,json.loads(d or b'{}')
+             d=r.read();print(name,r.status,d[:900],flush=True);return r.status,json.loads(d or b'{}')
            except urllib.error.HTTPError as e:
-            d=e.read();print(name,e.code,d[:800],flush=True);return e.code,{}
+            d=e.read();print(name,e.code,d[:900],flush=True);return e.code,{}
           b64u=lambda b:base64.urlsafe_b64encode(b).decode().rstrip('=')
-          pkg='io.qpair.probe'
+          pkg='io.qpair.probe';build=str(uuid.uuid4())
           build_hash=os.urandom(32).hex();cert=os.urandom(32).hex()
-          reg={'appId':pkg,'packageName':pkg,'buildHash':build_hash,'certSha256':cert,'serverShare':b64u(os.urandom(32)),'nonce':b64u(os.urandom(24)),'timestamp':int(time.time())}
-          prefix=hashlib.sha256(json.dumps({k:reg[k] for k in sorted(reg)},separators=(',',':')).encode()).hexdigest()
+          reg={'buildId':build,'appId':pkg,'packageName':pkg,'certSha256':cert,'buildHash':build_hash,'serverShareB64':base64.b64encode(os.urandom(32)).decode(),'timestamp':int(time.time()),'nonce':b64u(os.urandom(24))}
+          def proof_ok(n):
+           s='|'.join(['qpair-register-v1',build,pkg,pkg,cert,build_hash,str(reg['timestamp']),reg['nonce'],str(n)])
+           return hashlib.sha256(s.encode()).digest()[0]==0 and hashlib.sha256(s.encode()).digest()[1]==0
           n=0
-          while True:
-           if hashlib.sha256((prefix+':'+str(n)).encode()).hexdigest().startswith('00000'):break
-           n+=1
-          reg['pow']=str(n)
-          st,res=post('register-build','register',reg)
-          build=res.get('buildId')
-          print('buildId',build)
+          while not proof_ok(n):n+=1
+          reg['proof']=n
+          post('register-build','register',reg,{'Idempotency-Key':build})
           subprocess.run('openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /tmp/k.pem 2>/dev/null && openssl pkey -in /tmp/k.pem -pubout -outform DER -out /tmp/k.der 2>/dev/null',shell=True,check=True)
           spki=open('/tmp/k.der','rb').read()
           act={'appId':pkg,'buildId':build,'buildHash':build_hash,'packageName':pkg,'certSha256':cert,'deviceId':os.urandom(32).hex(),'devicePublicKey':base64.b64encode(spki).decode(),'nonce':b64u(os.urandom(24)),'timestamp':int(time.time())}
