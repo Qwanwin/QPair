@@ -4,9 +4,7 @@ import android.content.Context;
 import android.util.Base64;
 import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyFactory;
 import java.security.KeyPair;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 
 /** Automatic first-run registration of this device with the build operator's service. */
@@ -82,13 +80,20 @@ final class QpairActivation {
         || !nonce.equals(envelopeNonce)) {
       throw new IllegalStateException("NETWORK: invalid activation response (envelope_fields)");
     }
-    if (!QpairLicenseEnvelope.verify(verifyKey, ephemeralPublicKey, iv, ciphertext,
-        envelopeTimestamp, expiresAt, envelopeNonce, signature)) {
+    String canonical = "qpair-license-v1\n" + state.buildId + "\n" + state.packageName
+        + "\n" + certSha256 + "\n" + state.buildHash + "\n" + deviceId
+        + "\n" + envelopeTimestamp + "\n" + expiresAt + "\n" + envelopeNonce
+        + "\n" + Base64.encodeToString(ephemeralPublicKey,
+            Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING)
+        + "\n" + Base64.encodeToString(iv,
+            Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING)
+        + "\n" + Base64.encodeToString(ciphertext,
+            Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+    if (!QpairLicenseEnvelope.verify(verifyKey, canonical, signature)) {
       throw new IllegalStateException("NETWORK: invalid activation response (envelope_signature)");
     }
     byte[] receipt = QpairLicenseEnvelope.open(deviceKeys.getPrivate(),
-        KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(ephemeralPublicKey)),
-        iv, ciphertext);
+        ephemeralPublicKey, iv, ciphertext);
     try {
       return new String(receipt, StandardCharsets.UTF_8);
     } finally {
