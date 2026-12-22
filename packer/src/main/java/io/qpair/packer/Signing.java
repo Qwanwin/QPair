@@ -100,7 +100,7 @@ final class Signing {
         new ApkSigner.Builder(List.of(signer))
                 .setInputApk(unsigned.toFile())
                 .setOutputApk(out.toFile())
-                .setMinSdkVersion(Math.max(1, minSdk))
+                .setMinSdkVersion(Math.min(21, Math.max(1, minSdk))) // cap so apksig emits v1+v2+v3
                 .setV1SigningEnabled(true)
                 .setV2SigningEnabled(true)
                 .setV3SigningEnabled(true)
