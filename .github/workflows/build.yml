@@ -39,7 +39,9 @@ jobs:
           ls "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platforms"
           ls "$ANDROID_HOME/ndk" || true
       - name: Build ARM Android (packer + APK/APKS, mock license server)
-        run: bash ./build.sh
+        run: |
+          bash ./build.sh
+          cp "$HOME/.android/debug.keystore" dist/debug.keystore
       - name: Verify ARM-only artifacts
         run: |
           test -f build/android/lib/arm64-v8a/libqpair.so
@@ -62,6 +64,7 @@ jobs:
             dist/sample-qpair-protected.apks
             build/sample-pack.env
             dist/fake-libqpair.so
+            dist/debug.keystore
           if-no-files-found: error
 
   # VM test: boot an Android emulator, install the packed sample, activate
