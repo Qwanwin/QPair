@@ -168,7 +168,14 @@ public final class Main {
                 if (message != null && message.matches(".*HTTP [1-5][0-9]{2}.*")) {
                     java.util.regex.Matcher status =
                         java.util.regex.Pattern.compile("HTTP ([1-5][0-9]{2})").matcher(message);
-                    if (status.find()) return "server registration failed (HTTP " + status.group(1) + ")";
+                    if (status.find()) {
+                    String code = "";
+                    java.util.regex.Matcher cm =
+                            java.util.regex.Pattern.compile("code=([A-Za-z0-9_-]{1,64})").matcher(message);
+                    if (cm.find()) code = ", code=" + cm.group(1);
+                    return "server registration failed (HTTP "
+                            + status.group(1) + code + ")";
+                }
                 }
                 return "server registration unavailable";
             }

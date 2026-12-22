@@ -31,7 +31,7 @@ class RegistrationHandler(http.server.BaseHTTPRequestHandler):
             response = json.dumps({"registered": True,
                                    "buildId": request.get("buildId", "")}).encode()
         else:
-            response = b'{"message":"test failure"}'
+            response = b'{"code":"invalid_request","message":"test failure secret-detail"}'
         self.send_response(type(self).status)
         self.send_header("Content-Length", str(len(response)))
         self.end_headers()
@@ -143,7 +143,7 @@ def main():
                 f"qpair-register-v1|{request['buildId']}|{request['packageName']}|"
                 f"{request['certSha256']}|{request['buildHash']}|{request['timestamp']}|"
                 f"{request['nonce']}|{request['proof']}".encode()).digest()
-            require(digest[0] == 0 and digest[1] >> 4 == 0,
+            require(digest[0] == 0 and digest[1] == 0 and digest[2] >> 4 == 0,
                     "registration proof-of-work did not meet the server difficulty")
             assert_safe_log(root / "log.txt",
                             (base64.b64decode(secret).decode("latin1"),), True)
@@ -184,7 +184,9 @@ def main():
                             (RegistrationHandler.requests[0][2]["serverShareB64"],), False)
             error_log = (root / "log.txt").read_text(encoding="utf-8")
             require("Automatic registration: failed" in error_log
-                    and "HTTP 500" in error_log,
+                    and "HTTP 500" in error_log
+            and "code=invalid_request" in error_log
+            and "secret-detail" not in error_log,
                     "server error log must include sanitized registration status")
         finally:
             rpc.shutdown()

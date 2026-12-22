@@ -165,8 +165,7 @@ final class RegistrationClient {
           return;
         }
         if (status < 500 || attempt == 1) {
-          throw new IllegalStateException("server registration failed (HTTP " + status
-              + "); output was not published");
+          throw new IllegalStateException(registrationFailure(response));
         }
       } catch (IOException failure) {
         networkError = failure;
@@ -209,13 +208,12 @@ final class RegistrationClient {
           .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
           .build();
       try {
-        HttpResponse<Void> response = client.send(request,
-            HttpResponse.BodyHandlers.discarding());
+        HttpResponse<String> response = client.send(request,
+            HttpResponse.BodyHandlers.ofString());
         int status = response.statusCode();
         if (status >= 200 && status < 300) return;
         if (status < 500 || attempt == 1) {
-          throw new IllegalStateException("server registration failed (HTTP " + status
-              + "); output was not published");
+          throw new IllegalStateException(registrationFailure(response));
         }
       } catch (IOException failure) {
         networkError = failure;
@@ -229,6 +227,39 @@ final class RegistrationClient {
         networkError);
   }
 
+    private static String registrationFailure(HttpResponse<String> response) {
+        String code = safeErrorCode(response.body());
+        return "server registration failed (HTTP "
+                + response.statusCode()
+                + (code.isEmpty() ? "" : ", code=" + code) + "); output was not published";
+    }
+
+    // Only an allowlisted code is surfaced;
+    // the response body is never logged.
+    private static String safeErrorCode(String body) {
+        if (body == null) return "";
+        String q = String.valueOf((char) 34);
+        int key = body.indexOf(q + "code" + q);
+        if (key < 0) return "";
+        int colon = body.indexOf(58, key + 6);
+        if (colon < 0) return "";
+        int start = body.indexOf(34, colon);
+        if (start < 0) return "";
+        int end = body.indexOf(34, start + 1);
+        int len = end - start - 1;
+        if (end < 0 || len < 1 || len > 64) return "";
+        String code = body.substring(start + 1, end);
+        for (int i = 0; i < code.length(); i++) {
+            char c = code.charAt(i);
+            boolean ok = (c >= 97 && c <= 122)
+                    || (c >= 65 && c <= 90)
+                    || (c >= 48 && c <= 57)
+                    || c == 95 || c == 45;
+            if (!ok) return "";
+        }
+        return code;
+    }
+
   private static long proofOfWork(AndroidPacker.Result result, long timestamp, String nonce)
       throws Exception {
     MessageDigest sha = MessageDigest.getInstance("SHA-256");
@@ -236,7 +267,8 @@ final class RegistrationClient {
       byte[] digest = sha.digest(("qpair-register-v1|" + result.buildId + "|"
           + result.packageName + "|" + result.certSha256 + "|" + result.buildHash + "|"
           + timestamp + "|" + nonce + "|" + counter).getBytes(StandardCharsets.UTF_8));
-      if ((digest[0] & 0xff) == 0 && (digest[1] & 0xf0) == 0) return counter;
+      // Must match POW_BITS=20 in supabase/functions/_shared/protocol.ts.
+            if (digest[0] == 0 && digest[1] == 0 && (digest[2] & 0xf0) == 0) return counter; return counter;
     }
     throw new IllegalStateException("registration proof-of-work could not be completed");
   }
