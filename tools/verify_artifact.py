@@ -34,7 +34,7 @@ def main():
         if old in dex: fail(f"stub dex still contains {old.decode()}")
     print("[verify] stub dex classes: io.qpair.core KeyImport*/License*/QpairRunner/QpairState/QpairData")
     apk = read_zip(apk_path)
-    for required in ["classes.dex", "AndroidManifest.xml", "assets/qpair/qp.properties", "assets/qpair/vm.pub", "assets/qpair/vm.sig", "lib/arm64-v8a/libqpair.so", "lib/armeabi-v7a/libqpair.so"]:
+    for required in ["classes.dex", "AndroidManifest.xml", "assets/qpair/qp.properties", "assets/qpair/qp.pub", "assets/qpair/qp.sig", "lib/arm64-v8a/libqpair.so", "lib/armeabi-v7a/libqpair.so"]:
         if required not in apk: fail(f"protected apk missing {required}")
     if b"QPAIR_SAMPLE_OK" in apk["classes.dex"]: fail("protected apk classes.dex contains plaintext sample")
     manifest = apk["AndroidManifest.xml"]
