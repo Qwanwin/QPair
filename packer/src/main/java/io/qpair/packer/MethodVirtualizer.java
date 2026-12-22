@@ -68,7 +68,7 @@ final class MethodVirtualizer {
  private static String unsupportedReason(ClassDef cls, Method m) {
   if ((m.getAccessFlags() & 8) == 0) return "not static";
   if (m.getImplementation() == null) return "no implementation";
-  if (cls.getType().startsWith("Lio/qpair/")) return "runtime class";
+  if (cls.getType().startsWith("Lio/qpair/core/")) return "runtime class";
   if (m.getName().startsWith("<")) return "constructor/clinit";
   if (!m.getReturnType().equals("V") && !okType(m.getReturnType())) return "return type " + m.getReturnType();
   for (MethodParameter p : m.getParameters()) if (!okType(p.getType())) return "param type " + p.getType();
@@ -154,7 +154,7 @@ final class MethodVirtualizer {
    reg += t.equals("J") ? 2 : 1;
   }
   code.add(new ImmutableInstruction35c(Opcode.INVOKE_STATIC, 2, 0, 2, 0, 0, 0,
-   ref("Lio/qpair/core/QpairRunner;", "invoke", List.of("I", "[Ljava/lang/Object;"), "Ljava/lang/Object;")));
+   ref("Lio/qpair/core/core/QpairRunner;", "invoke", List.of("I", "[Ljava/lang/Object;"), "Ljava/lang/Object;")));
   String ret = m.getReturnType();
   if (ret.equals("V")) code.add(new ImmutableInstruction10x(Opcode.RETURN_VOID));
   else {
