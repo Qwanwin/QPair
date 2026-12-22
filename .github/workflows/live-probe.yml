@@ -1,0 +1,41 @@
+name: live-probe
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Probe live activate-license
+        run: |
+          python3 - <<'PY'
+          import json,urllib.request,urllib.error,base64,os,time,uuid,subprocess
+          cfg={}
+          for l in open('config/release.properties'):
+           if '=' in l and not l.startswith('#'):
+            k,v=l.strip().split('=',1);cfg[k]=v
+          print('cfg keys',sorted(cfg))
+          base=cfg['supabase.url']+'/functions/v1/'
+          key=cfg['supabase.anonKey']
+          def post(fn,name,body,headers=None):
+           h={'Content-Type':'application/json','apikey':key,'Authorization':'Bearer '+key}
+           if headers is not None:h=headers
+           req=urllib.request.Request(base+fn,data=json.dumps(body).encode(),headers=h,method='POST')
+           try:
+            with urllib.request.urlopen(req,timeout=25) as r:print(name,r.status,r.read()[:500],flush=True)
+           except urllib.error.HTTPError as e:print(name,e.code,e.read()[:500],flush=True)
+           except Exception as e:print(name,'ERR',repr(e),flush=True)
+          post('activate-license','act_empty',{})
+          post('activate-license','act_noauth',{},{'Content-Type':'application/json'})
+          post('activate-license','act_badkey',{},{'Content-Type':'application/json','apikey':'bad','Authorization':'Bearer bad'})
+          post('register-build','reg_empty',{})
+          subprocess.run('openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /tmp/k.pem 2>/dev/null && openssl pkey -in /tmp/k.pem -pubout -outform DER -out /tmp/k.der 2>/dev/null',shell=True,check=True)
+          spki=open('/tmp/k.der','rb').read()
+          b64=lambda b:base64.urlsafe_b64encode(b).decode().rstrip('=')
+          body={'appId':cfg.get('app.id',str(uuid.uuid4())),'buildId':str(uuid.uuid4()),'buildHash':'cd'*32,'packageName':'io.qpair.sample','certSha256':'ab'*32,'deviceId':'ef'*16,'devicePublicKey':b64(spki),'nonce':b64(os.urandom(24)),'timestamp':int(time.time()*1000)}
+          print('body fields',sorted(body),'appId',body['appId'])
+          post('activate-license','act_fakebuild',body)
+          body['buildId']='33e96f49-48a8-4ad5-a55f-7483d498e6fa';body['nonce']=b64(os.urandom(24));body['timestamp']=int(time.time()*1000)
+          post('activate-license','act_realbuild_wrong',body)
+          PY
