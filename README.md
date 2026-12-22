@@ -176,3 +176,39 @@ can, with enough effort, instrument it after decryption - the server-side
 license/device/revocation checks are the real gate, and they only work
 while the app must come back online to activate. Keep licenses per-user,
 watch `qpair_activations`, and revoke abuse.
+
+## Native linkage (PairIP-style ExecuteProgram)
+
+Like PairIP, protected native libraries are linked to the protection
+library: the packer prepends `DT_NEEDED libqpair.so` to every ARM
+library under `lib/<abi>/` that can be patched safely (append-only ELF
+rewrite of `.dynstr`/dynamic array; code, relocations, symbols and
+existing `DT_NEEDED`/`DT_SONAME` are preserved, patched libraries stay
+stored and 4096-aligned, signing happens after patching). Libraries
+that cannot be proven safe are left byte-identical and logged as
+`native-link skip ...` with the reason; use `--no-native-link` to opt out.
+
+`libqpair.so` exports `ExecuteProgram(const char*)` and runs an integrity
+constructor before dependent libraries. `ExecuteProgram` grants nothing
+by itself: it only registers the calling library. The gate remains the
+signed config, package, cert hash, build hash and server key, enforced
+by `vmNativeToken`/`vmVerifyKey`, which fail closed when the
+packer-patched share/pubkey-hash slots are absent. A fake `libqpair.so`
+that only exports `ExecuteProgram` therefore cannot open the app;
+CI verifies this structurally and on the emulator VM (re-signed with the
+same debug cert, so only the library differs).
+
+The sample app ships `libqpair_sample.so` (weak `ExecuteProgram`
+reference) so `readelf -d` on the protected APK shows
+`DT_NEEDED libqpair.so` first, and the emulator log shows
+`QPairSample ... ExecuteProgram=0`.
+
+## APK to APKS
+
+```sh
+java -jar qpair.jar -f app.apk --apks        # -> app-qpair.apks
+java -jar qpair.jar -f app.apk -o out.apks   # same, explicit output
+```
+
+The `.apks` contains the protected `base.apk` plus a generated `toc.pb`
+(one universal variant, module `base`), ready for split installers.

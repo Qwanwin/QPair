@@ -59,7 +59,7 @@ final class AndroidPacker {
     Path keystore;
     String keyAlias;
     boolean debugSign; boolean noSign;
-    boolean strict;
+    boolean strict; boolean nativeLink = true;
     String requiredInstaller = "";
   }
 
@@ -79,6 +79,7 @@ final class AndroidPacker {
   }
 
   private AndroidPacker() {}
+    private static boolean nativeLinkEnabled = true; private static List<String> nativeWarnings = new ArrayList<>();
 
   static Result pack(Options o) throws Exception {
     if (o.stubDex == null || !Files.exists(o.stubDex)) {
@@ -131,6 +132,7 @@ final class AndroidPacker {
     base.base = true;
 
     Result result = new Result();
+        nativeLinkEnabled = o.nativeLink; nativeWarnings = result.warnings;
     result.packageName = base.manifestInfo.packageName;
     if (base.manifestInfo.minSdk > 0 && base.manifestInfo.minSdk < 26) {
       result.warnings.add("minSdk " + base.manifestInfo.minSdk
@@ -222,6 +224,35 @@ final class AndroidPacker {
     return name.matches("classes[0-9]*\\.dex");
   }
 
+    // PairIP-style native linkage: every ARM library that can be patched
+    // safely gets DT_NEEDED libqpair.so first, so libqpair and its
+    // integrity constructor load before the library itself. Unsafe or
+    // unsupported libraries are kept byte-identical and logged as skips;
+    // the APK is never made worse than the input. Patched libraries are
+    // stored uncompressed so the existing 4096 alignment pass applies.
+    private static PackSupport.Entry maybeNativeLink(PackSupport.Entry e, Map<String, byte[]> nativeLibs) {
+        if (!nativeLinkEnabled) return e;
+        String name = e.name;
+        if (!name.startsWith("lib/") || !name.endsWith(".so") || name.endsWith("/libqpair.so")) return e;
+        String[] parts = name.split("/");
+        if (parts.length != 3) return e;
+        String abi = parts[1];
+        if (!nativeLibs.containsKey("lib/" + abi + "/libqpair.so")) {
+            nativeWarnings.add("native-link skip " + name + ": no libqpair.so for ABI " + abi);
+            System.out.println("[qpair] native-link skip " + name + ": no libqpair.so for ABI " + abi);
+            return e;
+        }
+        ElfPatcher.Result r = ElfPatcher.addNeeded(e.data, "libqpair.so");
+        if (r.patched()) {
+            System.out.println("[qpair] native-link " + name + ": DT_NEEDED libqpair.so prepended (was " + r.neededBefore() + ")");
+            return new PackSupport.Entry(name, ZipEntry.STORED, r.bytes());
+        }
+        String msg = "native-link " + (r.alreadyLinked() ? "ok " : "skip ") + name + ": " + r.reason();
+        if (!r.alreadyLinked()) nativeWarnings.add(msg);
+        System.out.println("[qpair] " + msg);
+        return e;
+    }
+
   private static byte[] packOneApk(ApkInput apk, List<String[]> vms, byte[] vmKey,
                                    byte[] rewrittenManifest, byte[] stubDex,
                                    PackSupport.VmBundle state,
@@ -244,7 +275,7 @@ final class AndroidPacker {
       }
       if (e.name.startsWith("assets/qpair/")) continue; // stale vm
       if (nativeLibs.containsKey(e.name)) continue; // replaced below
-      out.add(e);
+      out.add(maybeNativeLink(e, nativeLibs));
     }
     if (stubDex != null) {
       out.add(new PackSupport.Entry("classes.dex", ZipEntry.DEFLATED, stubDex));

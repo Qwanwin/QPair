@@ -92,6 +92,9 @@ else
       runtime/src/main/cpp/vm.cpp \
       -o "build/android/lib/$ABI/libqpair.so"
     echo "native $ABI built"
+  mkdir -p "build/sample-native/$ABI"
+  "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -s sample-android/cpp/qpair_sample.cpp -llog -Wl,-soname,libqpair_sample.so -o "build/sample-native/$ABI/libqpair_sample.so"
+  "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -s tools/fake_libqpair.cpp -Wl,-soname,libqpair.so -o "build/sample-native/$ABI/fake-libqpair.so"
   done
 
   # Sample APK (original, debug-signed) with aapt2 + d8, no Gradle.
@@ -111,6 +114,8 @@ else
 import zipfile
 with zipfile.ZipFile('build/sample-unsigned.apk', 'a', zipfile.ZIP_DEFLATED) as apk:
     apk.write('build/sample-android-dex/classes.dex', 'classes.dex')
+    for abi in ('arm64-v8a', 'armeabi-v7a'):
+        apk.write(f'build/sample-native/{abi}/libqpair_sample.so', f'lib/{abi}/libqpair_sample.so', compress_type=zipfile.ZIP_STORED)
 PY
   DEBUG_KS="$HOME/.android/debug.keystore"
   if [ ! -f "$DEBUG_KS" ]; then
@@ -144,6 +149,14 @@ echo "QPAIR_MOCK_KEY_B64=$(sed -n 's/^KEY_B64=//p' build/sample-pack.log)"
   echo "QPAIR_MOCK_EXPECTED_SIG_HASH=$(unzip -p dist/sample-qpair-protected.apk assets/qpair/vm.properties | sed -n 's/^cs=//p')"
 } > build/sample-pack.env
   "$BUILD_TOOLS/apksigner" verify --verbose dist/sample-qpair-protected.apk
+# APK -> APKS conversion (base.apk + toc.pb) and native-link checks
+rm -rf build/f-test-apk2apks && mkdir -p build/f-test-apk2apks
+cp dist/qpair.jar build/f-test-apk2apks/
+cp build/sample.apk build/f-test-apk2apks/app.apk
+(cd build/f-test-apk2apks && env -u ANDROID_HOME -u ANDROID_SDK_ROOT java -jar qpair.jar -f app.apk --apks) | tee build/sample-apk2apks-pack.log
+test -f build/f-test-apk2apks/app-qpair.apks
+cp build/f-test-apk2apks/app-qpair.apks dist/sample-qpair-protected-from-apk.apks
+python3 tools/test-native-link.py dist/sample-qpair-protected.apk dist/sample-qpair-protected-from-apk.apks build/sample-native/arm64-v8a/fake-libqpair.so
   "$BUILD_TOOLS/aapt2" dump badging dist/sample-qpair-protected.apk | head -5
 
   # APKS sample: base.apk + a config split carrying its own dex.

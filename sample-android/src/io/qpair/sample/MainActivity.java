@@ -9,7 +9,7 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
   @Override
   protected void onCreate(Bundle savedInstanceState) {
-    super.onCreate(savedInstanceState);
+    super.onCreate(savedInstanceState); try { System.loadLibrary("qpair_sample"); Log.i("QPairSample", "libqpair_sample loaded"); } catch (Throwable t) { Log.e("QPairSample", "libqpair_sample load failed", t); }
     TextView view = new TextView(this);
     view.setText("QPAIR_SAMPLE_OK");
     view.setTextSize(24);

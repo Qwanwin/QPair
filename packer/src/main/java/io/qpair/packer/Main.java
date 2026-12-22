@@ -22,11 +22,12 @@ public final class Main {
             throw new IllegalArgumentException("unsupported input (expected .apk or .apks; ARM Android only): " + input);
         }
         Path output = Path.of(opts.getOrDefault("output", defaultOutput(input)));
+        boolean wantApks = (opts.containsKey("apks") || output.toString().toLowerCase().endsWith(".apks")) && !input.toString().toLowerCase().endsWith(".apks"); if (wantApks && !output.toString().toLowerCase().endsWith(".apks")) output = Path.of(output.toString().substring(0, output.toString().length() - 4) + ".apks"); Path packOutput = wantApks ? Path.of(output.toString() + ".base.apk") : output;
         String appId = opts.getOrDefault("app-id", "");
 
         AndroidPacker.Options o = new AndroidPacker.Options();
         o.input = input;
-        o.output = output;
+        o.output = packOutput; o.nativeLink = !opts.containsKey("no-native-link");
         o.appId = appId;
         o.stubDex = stubDex(opts);
         o.nativeDir = nativeDir(opts);
@@ -38,6 +39,7 @@ public final class Main {
         o.requiredInstaller = opts.getOrDefault("require-installer", "");
 
         AndroidPacker.Result result = AndroidPacker.pack(o);
+        if (wantApks) { ApksWriter.write(packOutput, output); Files.deleteIfExists(packOutput); System.out.println("[qpair] apks: " + output + " (base.apk + toc.pb)"); }
         for (String warning : result.warnings) System.out.println("WARNING: " + warning);
         System.out.println("packed " + input + " -> " + output
                 + " (package " + result.packageName + ", "
@@ -115,7 +117,7 @@ public final class Main {
 
     private static Map<String, String> parseArgs(String[] args) {
         Map<String, String> opts = new LinkedHashMap<>();
-        Set<String> flags = Set.of("help", "debug-sign", "no-sign", "strict");
+        Set<String> flags = Set.of("help", "debug-sign", "no-sign", "strict", "apks", "no-native-link");
         Map<String, String> aliases = Map.of(
                 "f", "input", "file", "input", "o", "output", "h", "help");
         for (int i = 0; i < args.length; i++) {

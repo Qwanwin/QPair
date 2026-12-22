@@ -29,6 +29,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <cstring>
+#include <dlfcn.h>
 
 #include "vm_header.h"  // generated, gitignored - see tools/gen_vm_header.py
 
@@ -376,6 +378,59 @@ void runVm(const uint64_t inputs[4], uint64_t outputs[4]) {
 
 }  // namespace
 
+// ---- PairIP-style native linkage: ExecuteProgram ----
+// Libraries patched by the packer carry DT_NEEDED libqpair.so first, so
+// this constructor runs before theirs. ExecuteProgram by itself grants
+// nothing: it only registers the calling library. The app gate remains
+// vmNativeToken/vmVerifyKey below, which fail closed unless the packer-
+// patched slots (server share + config-signing pubkey hash) are present
+// and bound to package + cert. A fake libqpair.so that merely exports
+// ExecuteProgram has zero slots (and usually no JNI gate at all), so it
+// cannot produce a token, verify the config key, or open the app.
+static volatile int g_qpair_ctor_ran = 0;
+static char g_qpair_self[256] = {0};
+static char g_qpair_callers[16][128] = {{0}};
+static volatile int g_qpair_caller_count = 0;
+static const char* qpairBasename(const char* p) {
+    const char* s = p ? strrchr(p, 47) : nullptr;
+    return s ? s + 1 : (p ? p : "");
+}
+static bool qpairSelfOk() {
+    Dl_info info{};
+    if (!dladdr((void*)&qpairSelfOk, &info) || !info.dli_fname) return false;
+    return strcmp(qpairBasename(info.dli_fname), "libqpair.so") == 0;
+}
+__attribute__((constructor(101), used)) static void qpairIntegrityCtor() {
+    Dl_info info{};
+    if (dladdr((void*)&qpairIntegrityCtor, &info) && info.dli_fname)
+        strncpy(g_qpair_self, info.dli_fname, sizeof(g_qpair_self) - 1);
+    g_qpair_ctor_ran = 1;
+}
+extern "C" __attribute__((visibility("default"), used))
+int ExecuteProgram(const char* program) {
+    if (!g_qpair_ctor_ran || !program || !program[0]) return -1;
+    if (!qpairSelfOk()) return -2;
+    Dl_info info{};
+    const char* caller = "unknown";
+    if (dladdr(__builtin_return_address(0), &info) && info.dli_fname)
+        caller = qpairBasename(info.dli_fname);
+    int n = g_qpair_caller_count;
+    for (int i = 0; i < n && i < 16; i++)
+        if (strcmp(g_qpair_callers[i], caller) == 0) return 0;
+    if (n < 16) {
+        strncpy(g_qpair_callers[n], caller, sizeof(g_qpair_callers[n]) - 1);
+        g_qpair_caller_count = n + 1;
+    }
+    return 0;
+}
+static std::string qpairExecuteProgramState() {
+    std::string s = g_qpair_ctor_ran ? "ctor1" : "ctor0";
+    s += "|"; s += qpairBasename(g_qpair_self);
+    int n = g_qpair_caller_count;
+    for (int i = 0; i < n && i < 16; i++) { s += "|"; s += g_qpair_callers[i]; }
+    return s;
+}
+
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
@@ -396,7 +451,7 @@ Java_io_qpair_core_VMRunner_vmLastError(JNIEnv* env, jclass) {
 JNIEXPORT jboolean JNICALL
 Java_io_qpair_core_VMRunner_vmVerifyKey(JNIEnv* env, jclass,
                                                          jbyteArray pubKey) {
-  if (slotIsZero(qpair_pubhash_slot)) return JNI_TRUE;  // unpatched dev build
+    if (slotIsZero(qpair_pubhash_slot)) return JNI_FALSE;  // fail closed: fake or unpatched libqpair.so
   if (!pubKey) return JNI_FALSE;
   jsize len = env->GetArrayLength(pubKey);
   std::vector<unsigned char> bytes((size_t)len);
@@ -421,10 +476,12 @@ Java_io_qpair_core_VMRunner_vmNativeToken(JNIEnv* env, jclass,
     setError("INTEGRITY: rooted or emulator environment (strict mode)");
     return nullptr;
   }
+    if (!g_qpair_ctor_ran || !qpairSelfOk() || slotIsZero(qpair_share_slot) || slotIsZero(qpair_pubhash_slot)) { setError("INTEGRITY: fake or unpatched libqpair.so"); return nullptr; }
   std::string material = fromJString(env, packageName) + "|" + fromJString(env, certSha256) + "|";
   for (int i = 16; i < 48; i++) material += (char)qpair_share_slot[i];
   for (int i = 16; i < 48; i++) material += (char)qpair_pubhash_slot[i];
   unsigned char digest[32];
+    material += "|ep:" + qpairExecuteProgramState();
   sha256((const unsigned char*)material.data(), material.size(), digest);
   secureZero(material);
   uint64_t inputs[4], outputs[4];
