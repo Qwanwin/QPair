@@ -55,12 +55,7 @@ public final class QpairLicenseEnvelope {
     return clear;
   }
 
-  /**
-   * Live Edge Function returns Base64URL without padding; the local mock has
-   * returned standard Base64. Accept both encodings of the same bytes. Using
-   * only the standard decoder made every live envelope fail verification
-   * while mock/emulator activation passed.
-   */
+  /** Live signature is Base64URL; envelope fields are standard Base64. Accept both. */
   static byte[] decode(String value) {
     String normalized = value.trim().replaceAll("\\s+", "")
         .replace('-', '+').replace('_', '/');
@@ -73,7 +68,7 @@ public final class QpairLicenseEnvelope {
       String buildHash, String deviceId, long timestamp, String nonce, long expiresAt,
       String ephemeralPublicKey, String ivB64, String ciphertextB64) {
     return "qpair-license-v1\n" + buildId + "\n" + packageName + "\n" + certSha256 + "\n"
-        + buildHash + "\n" + deviceId + "\n" + timestamp + "\n" + expiresAt + "\n" + nonce
+        + buildHash + "\n" + deviceId + "\n" + timestamp + "\n" + nonce + "\n" + expiresAt
         + "\n" + ephemeralPublicKey + "\n" + ivB64 + "\n" + ciphertextB64;
   }
 
