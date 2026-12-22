@@ -42,11 +42,13 @@ jobs:
         run: bash ./build.sh
       - name: Verify ARM-only artifacts
         run: |
-          test -f lib/arm64-v8a/libqpair.so
-          test -f lib/armeabi-v7a/libqpair.so
-          test ! -e lib/x86_64
-          test ! -e lib/x86
-          test ! -e dist/sample-qpair.jar
+          test -f build/android/lib/arm64-v8a/libqpair.so
+          test -f build/android/lib/armeabi-v7a/libqpair.so
+          test ! -e build/android/lib/x86_64
+          test ! -e build/android/lib/x86
+          test -f dist/qpair.jar
+          test ! -e dist/sample.apk
+          test ! -e dist/sample.apks
           unzip -l dist/sample-qpair-protected.apk | grep -q 'lib/arm64-v8a/libqpair.so'
           unzip -l dist/sample-qpair-protected.apk | grep -q 'lib/armeabi-v7a/libqpair.so'
           ! unzip -l dist/sample-qpair-protected.apk | grep -qE 'lib/(x86|x86_64)/'
