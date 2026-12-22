@@ -114,7 +114,7 @@ if dump_ui | grep -q QPAIR_SAMPLE_OK; then echo "FAIL: re-signed APK opened samp
 adb logcat -d | grep -E "INTEGRITY|signing certificate mismatch" || { echo "FAIL: no integrity failure for re-signed APK"; adb logcat -d | tail -n 80; exit 1; }
 echo "anti signature-kill OK"
 echo "fake libqpair.so: ExecuteProgram-only stub must fail closed"
-python3 -c "import zipfile; src=zipfile.ZipFile('dist/sample-qpair-protected.apk'); out=zipfile.ZipFile('/tmp/sample-fake-lib.apk','w'); [out.writestr(i, open('build/sample-native/arm64-v8a/fake-libqpair.so','rb').read() if i.filename.endswith('/libqpair.so') else src.read(i.filename)) for i in src.infolist() if not i.filename.startswith('META-INF/')]; out.close()"
+python3 -c "import zipfile; src=zipfile.ZipFile('dist/sample-qpair-protected.apk'); out=zipfile.ZipFile('/tmp/sample-fake-lib.apk','w'); [out.writestr(i, open('dist/fake-libqpair.so','rb').read() if i.filename.endswith('/libqpair.so') else src.read(i.filename)) for i in src.infolist() if not i.filename.startswith('META-INF/')]; out.close()"
 ZIPALIGN=$(ls $ANDROID_HOME/build-tools/*/zipalign 2>/dev/null | sort -V | tail -1)
 [ -n "$ZIPALIGN" ] && "$ZIPALIGN" -p -f 4 /tmp/sample-fake-lib.apk /tmp/sample-fake-lib-aligned.apk && mv /tmp/sample-fake-lib-aligned.apk /tmp/sample-fake-lib.apk || true
 "$APKSIGNER" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out /tmp/sample-fake-lib-signed.apk /tmp/sample-fake-lib.apk
