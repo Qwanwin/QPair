@@ -70,16 +70,14 @@ final class QpairActivation {
       throw new IllegalStateException("NETWORK: activation service is temporarily unavailable" + detail);
     }
     JSONObject envelope = new JSONObject(body);
-    String canonical = "qpair-license-v1\n" + state.buildId + "\n" + state.packageName
-        + "\n" + cert + "\n" + buildHash + "\n" + device
-        + "\n" + envelope.getLong("timestamp") + "\n" + envelope.getLong("expiresAt")
-        + "\n" + envelope.getString("nonce") + "\n" + envelope.getString("ephemeralPublicKey")
-        + "\n" + envelope.getString("iv") + "\n" + envelope.getString("ciphertext");
     PublicKey signingKey = KeyFactory.getInstance("RSA").generatePublic(
         new X509EncodedKeySpec(Base64.decode(verifyKey, Base64.DEFAULT)));
-    byte[] payload = QpairLicenseEnvelope.verifyAndDecrypt(signingKey, deviceKeys.getPrivate(),
-        canonical, envelope.getString("signature"), envelope.getString("ephemeralPublicKey"),
-        envelope.getString("iv"), envelope.getString("ciphertext"));
+    byte[] payload = QpairLicenseEnvelope.verifyAndDecrypt(deviceKeys.getPrivate(), signingKey,
+        state.buildId, state.packageName, cert, buildHash, device,
+        envelope.getLong("timestamp"), envelope.getString("nonce"),
+        envelope.getLong("expiresAt"), envelope.getString("ephemeralPublicKey"),
+        envelope.getString("iv"), envelope.getString("ciphertext"),
+        envelope.getString("signature"));
     try {
       return new String(payload, StandardCharsets.UTF_8);
     } finally {
