@@ -1,6 +1,6 @@
 package io.qpair.packer;
 
-import io.qpair.core.QpairCrypto;
+import io.qpair.core.QpairData;
 import java.io.InputStream;
 import java.nio.file.*;
 import java.util.*;
@@ -66,7 +66,7 @@ public final class Main {
         if (appId.isEmpty()) appId = result.packageName;
 
         String license = "QPAIR-" + Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(QpairCrypto.randomBytes(18));
+                .encodeToString(QpairData.randomBytes(18));
         System.out.println();
         System.out.println("Register server-side (license/schema.sql):");
         System.out.println("  app_id      = " + appId);

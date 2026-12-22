@@ -28,11 +28,11 @@ def main():
     for name, data in jar.items():
         check_clean("qpair.jar:" + name, data)
     dex = jar["io/qpair/core/classes.dex"]
-    for cls in [b"Qpair", b"QpairFactory", b"QpairGateActivity", b"QpairService", b"QpairProvider", b"QpairGateActivity2", b"QpairActivity", b"QpairRunner", b"QpairClient", b"QpairGate", b"QpairState", b"QpairCrypto"]:
+    for cls in [b"Qpair", b"QpairFactory", b"QpairGateActivity", b"QpairService", b"QpairProvider", b"QpairGateActivity2", b"QpairActivity", b"QpairRunner", b"QpairClient", b"QpairGate", b"QpairState", b"QpairData"]:
         if cls not in dex: fail(f"stub dex missing class {cls.decode()}")
     for old in [b"Crypto", b"QPairApplication", b"QPairQpairGateActivity2", b"QPairQpairActivity", b"QPairProviderProxy"]:
         if old in dex: fail(f"stub dex still contains {old.decode()}")
-    print("[verify] stub dex classes: io.qpair.core KeyImport*/License*/QpairRunner/QpairState/QpairCrypto")
+    print("[verify] stub dex classes: io.qpair.core KeyImport*/License*/QpairRunner/QpairState/QpairData")
     apk = read_zip(apk_path)
     for required in ["classes.dex", "AndroidManifest.xml", "assets/qpair/qp.properties", "assets/qpair/vm.pub", "assets/qpair/vm.sig", "lib/arm64-v8a/libqpair.so", "lib/armeabi-v7a/libqpair.so"]:
         if required not in apk: fail(f"protected apk missing {required}")

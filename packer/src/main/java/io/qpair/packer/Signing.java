@@ -1,7 +1,7 @@
 package io.qpair.packer;
 
 import com.android.apksig.ApkSigner;
-import io.qpair.core.QpairCrypto;
+import io.qpair.core.QpairData;
 import java.io.*;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -25,7 +25,7 @@ final class Signing {
         this.certificates = certificates;
         this.alias = alias;
         this.debug = debug;
-        this.certSha256 = QpairCrypto.sha256Hex(certificates.get(0).getEncoded());
+        this.certSha256 = QpairData.sha256Hex(certificates.get(0).getEncoded());
     }
 
     static Signing resolve(AndroidPacker.Options opts) throws Exception {

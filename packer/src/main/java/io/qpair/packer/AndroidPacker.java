@@ -1,6 +1,6 @@
 package io.qpair.packer;
 
-import io.qpair.core.QpairCrypto;
+import io.qpair.core.QpairData;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -145,8 +145,8 @@ final class AndroidPacker {
     result.signed = signing != null;
 
     // Keys: vm = serverShare XOR nativeShare.
-    byte[] vmKey = QpairCrypto.newKey();
-    byte[] nativeShare = QpairCrypto.newKey();
+    byte[] vmKey = QpairData.newKey();
+    byte[] nativeShare = QpairData.newKey();
     byte[] serverShare = new byte[32];
     for (int i = 0; i < 32; i++) serverShare[i] = (byte) (vmKey[i] ^ nativeShare[i]);
     result.serverShareB64 = Base64.getEncoder().encodeToString(serverShare);
@@ -211,7 +211,7 @@ final class AndroidPacker {
       Files.createDirectories(o.output.toAbsolutePath().getParent());
       Files.write(o.output, PackSupport.writeZip(outputEntries));
     }
-    QpairCrypto.wipe(vmKey, nativeShare, serverShare);
+    QpairData.wipe(vmKey, nativeShare, serverShare);
     result.appId = appId; result.buildHash = lastBuildHash; if (methodProgram != null) { result.programB64 = Base64.getEncoder().encodeToString(methodProgram); result.programHash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(methodProgram)); } return result;
   }
 
@@ -266,7 +266,7 @@ final class AndroidPacker {
       if (PackSupport.isSignatureEntry(e.name)) continue;
       if (dexToVm.containsKey(e.name)) {
         String vmName = dexToVm.get(e.name);
-        MethodVirtualizer.Result mv = MethodVirtualizer.virtualize(e.data, methodVmEnabled, nativeWarnings); if (mv.program().length > 0) { methodProgram = mv.program(); methodVmDone = mv.virtualized(); } byte[] encrypted = QpairCrypto.encrypt(vmKey, mv.dex(), vmName);
+        MethodVirtualizer.Result mv = MethodVirtualizer.virtualize(e.data, methodVmEnabled, nativeWarnings); if (mv.program().length > 0) { methodProgram = mv.program(); methodVmDone = mv.virtualized(); } byte[] encrypted = QpairData.encrypt(vmKey, mv.dex(), vmName);
         out.add(new PackSupport.Entry(vmName, ZipEntry.DEFLATED, encrypted));
         continue;
       }
@@ -289,7 +289,7 @@ final class AndroidPacker {
       out.add(new PackSupport.Entry("assets/qpair/qp.sig",
           ZipEntry.DEFLATED, state.sig.getBytes(StandardCharsets.UTF_8)));
     }
-    if (methodProgram != null && !serverVmEnabled) out.add(new PackSupport.Entry("assets/qpair/qp.bin", ZipEntry.DEFLATED, QpairCrypto.encrypt(vmKey, methodProgram, "vm-program")));
+    if (methodProgram != null && !serverVmEnabled) out.add(new PackSupport.Entry("assets/qpair/qp.bin", ZipEntry.DEFLATED, QpairData.encrypt(vmKey, methodProgram, "vm-program")));
         for (Map.Entry<String, byte[]> lib : nativeLibs.entrySet()) {
       byte[] patched = PackSupport.patchNative(lib.getValue(), nativeShare, pubHash);
       // Stored so the loader can map it directly; the pure-Java zipalign page-aligns it.
@@ -486,7 +486,7 @@ final class PackSupport {
         sb.append("ol=").append(originalLauncher).append("\n");
         sb.append("of=").append(originalAppComponentFactory).append("\n");
     sb.append("cs=").append(certSha256).append('\n');
-        lastBuildHash = QpairCrypto.sha256Hex((packageName+"|"+originalApplication+"|"+String.join(",",vmEntries)).getBytes(java.nio.charset.StandardCharsets.UTF_8)); sb.append("bh=").append(lastBuildHash).append('\n');
+        lastBuildHash = QpairData.sha256Hex((packageName+"|"+originalApplication+"|"+String.join(",",vmEntries)).getBytes(java.nio.charset.StandardCharsets.UTF_8)); sb.append("bh=").append(lastBuildHash).append('\n');
     sb.append("ri=").append(requiredInstaller).append('\n');
     sb.append("st=").append(strict ? "1" : "0").append('\n');
     sb.append("mv=").append(serverVmEnabled ? "server" : methodVmEnabled ? "asset" : "none").append("\n"); sb.append("vm=").append(String.join(",", vmEntries)).append('\n');

@@ -36,7 +36,7 @@ DEXLIB_CP=build/deps/dexlib2-2.5.2.jar:build/deps/guava-31.1-jre.jar:build/deps/
 if [ ! -f "$APKSIG_JAR" ]; then curl -fsSL -o "$APKSIG_JAR" "https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/$APKSIG_VERSION/apksig-$APKSIG_VERSION.jar"; fi
 echo "$APKSIG_SHA256  $APKSIG_JAR" | sha256sum -c -
 find packer/src/main/java -name '*.java' > build/sources.txt
-echo runtime/src/main/java/io/qpair/core/QpairCrypto.java >> build/sources.txt
+echo runtime/src/main/java/io/qpair/core/QpairData.java >> build/sources.txt
 javac --release 17 -cp "$APKSIG_JAR:$DEXLIB_CP" -d build/classes @build/sources.txt
 mkdir -p build/jar-classes/META-INF/licenses
 cp -r build/classes/. build/jar-classes/

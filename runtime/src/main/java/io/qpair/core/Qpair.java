@@ -16,7 +16,7 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.util.Log;
 import dalvik.system.DexClassLoader;
-import io.qpair.core.QpairCrypto;
+import io.qpair.core.QpairData;
 import io.qpair.core.QpairRunner;
 import io.qpair.core.QpairState;
 import io.qpair.core.QpairGate;
@@ -98,7 +98,7 @@ public class Qpair extends Application {
       throw new IllegalStateException("INTEGRITY: package name mismatch");
     }
     String cert = signingCertSha256(base); actualCertSha256 = cert;
-    if (state.certSha256.isEmpty() || cert.isEmpty() || !QpairCrypto.constantTimeEquals(state.certSha256, cert)) {
+    if (state.certSha256.isEmpty() || cert.isEmpty() || !QpairData.constantTimeEquals(state.certSha256, cert)) {
       throw new IllegalStateException("INTEGRITY: signing certificate mismatch (re-signed APK?)");
     }
     if (!state.requiredInstaller.isEmpty()) {
@@ -135,7 +135,7 @@ public class Qpair extends Application {
       installClassLoader(loader);
       createOriginalApplication(base, loader);
     } finally {
-      QpairCrypto.wipe(key);
+      QpairData.wipe(key);
     }
   }
 
@@ -178,12 +178,12 @@ public class Qpair extends Application {
             return;
         }
         try (InputStream in = base.getAssets().open("qpair/qp.bin")) {
-            byte[] program = QpairCrypto.decrypt(key, in.readAllBytes(), "vm-program");
+            byte[] program = QpairData.decrypt(key, in.readAllBytes(), "vm-program");
             if (!QpairRunner.loadProgram(program)) throw new IllegalStateException("method VM program invalid");
         }
     }
 private List<File> decryptVm(Context base, byte[] key) throws Exception { loadMethodProgram(base, key);
-    String stamp = QpairCrypto.sha256Hex(
+    String stamp = QpairData.sha256Hex(
         (state.appId + "|" + state.vmEntries).getBytes(StandardCharsets.UTF_8))
         .substring(0, 16);
     File dir = new File(base.getCodeCacheDir(), "qpair/" + stamp);
@@ -205,10 +205,10 @@ private List<File> decryptVm(Context base, byte[] key) throws Exception { loadMe
         throw new IllegalStateException("vm entry missing: " + entry);
       }
       File dex = new File(dir, "vm" + index + ".dex");
-      byte[] plain = QpairCrypto.decrypt(key, packed, entry);
+      byte[] plain = QpairData.decrypt(key, packed, entry);
       try {
         boolean same = dex.exists() && dex.length() == plain.length
-            && QpairCrypto.sha256Hex(readFile(dex)).equals(QpairCrypto.sha256Hex(plain));
+            && QpairData.sha256Hex(readFile(dex)).equals(QpairData.sha256Hex(plain));
         if (!same) {
           dex.setWritable(true);
           try (FileOutputStream fos = new FileOutputStream(dex)) {
@@ -218,7 +218,7 @@ private List<File> decryptVm(Context base, byte[] key) throws Exception { loadMe
         // Android 14+ refuses writable dynamically-loaded dex files.
         dex.setReadOnly();
       } finally {
-        QpairCrypto.wipe(plain);
+        QpairData.wipe(plain);
       }
       out.add(dex);
       index++;
@@ -374,7 +374,7 @@ private List<File> decryptVm(Context base, byte[] key) throws Exception { loadMe
       signatures = legacy;
     }
     if (signatures == null || signatures.length != 1) return "";
-    return QpairCrypto.sha256Hex(signatures[0].toByteArray());
+    return QpairData.sha256Hex(signatures[0].toByteArray());
   }
 
   private static String installerPackage(Context context) {
@@ -467,7 +467,7 @@ final class VMStore {
     if (stored == null || System.currentTimeMillis() - at > CACHE_TTL_MS) return null;
     try {
       byte[] key = decrypt(Base64.decode(stored, Base64.NO_WRAP));
-      return key.length == QpairCrypto.KEY_BYTES ? key : null;
+      return key.length == QpairData.KEY_BYTES ? key : null;
     } catch (Exception e) {
       return null;
     }

@@ -32,8 +32,8 @@ public final class QpairGate {
     for (long delay : backoffMs) {
       if (delay > 0) sleep(delay);
       byte[] key = QpairRunner.fetchKey(appId,license.trim(),deviceId,sig,build);
-      if (key != null && key.length == QpairCrypto.KEY_BYTES) return key;
-      if (key != null) QpairCrypto.wipe(key);
+      if (key != null && key.length == QpairData.KEY_BYTES) return key;
+      if (key != null) QpairData.wipe(key);
       lastError = QpairRunner.lastError();
       if (!lastError.startsWith("NETWORK:")) break; // license/state: no retry
     }
