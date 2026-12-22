@@ -2,12 +2,12 @@
 
 QPair Quick PairIP Protection - `io.qpair.core` / `io.qpair.android`.
 
-PairIP-style shell protection for **Android APK/APKS** and **JAR** apps:
+PairIP-style shell protection for **ARM Android APK/APKS** only (arm64-v8a + armeabi-v7a; no Linux desktop / x86 target):
 the real code is encrypted with AES-256-GCM, a small stub starts first,
 checks the license through **Supabase** from native (C++) code, and only
 then decrypts and runs the original app. The decryption key is split -
 the server share lives in Supabase, the other share is patched into the
-native library at pack time - so neither the APK/JAR alone, nor a leaked
+native library at pack time - so neither the APK alone, nor a leaked
 server response alone, can decrypt the app.
 
 ## How it flows (Android, PairIP-like)
@@ -33,20 +33,16 @@ runtime: QPairApplication.attachBaseContext
          (no/invalid license -> QPairLicenseActivity, like PairIP)
 ```
 
-JAR flow is the same idea on desktop: classes/resources encrypted under
-`qpair/payload/`, `QPairLauncher` verifies the signed config, resolves the
-key through the native Supabase client, and defines classes from memory.
-
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `packer/` | Packer CLI (`io.qpair.packer.Main`): JAR + APK/APKS, binary manifest rewriter |
+| `packer/` | Packer CLI (`io.qpair.packer.Main`): APK/APKS, binary manifest rewriter |
 | `runtime/src/main/java/io/qpair/core/` | Shared runtime: crypto, signed config, Supabase client, native bridge |
 | `runtime/src/main/java/io/qpair/android/` | Android stub: Application, startup/license activities, provider proxy |
 | `runtime/src/main/cpp/` | Native C++: hidden Supabase link, wrapped-key unwrap, split share, integrity VM |
 | `supabase/schema.sql` | Licenses, device activations, `qpair_get_key_v2` RPC (run in SQL Editor) |
-| `sample/`, `sample-android/` | Desktop + Android samples used by build/VM tests |
+| `sample-android/` | Android sample used by build/VM tests |
 | `tools/` | Native config generator, mock Supabase, emulator VM test |
 | `build.sh` | Builds everything; `.github/workflows/build.yml` runs it + emulator VM test |
 
@@ -61,13 +57,11 @@ QPAIR_SUPABASE_URL=https://<project>.supabase.co \
 QPAIR_SUPABASE_ANON_KEY=<anon/publishable key> \
   ./build.sh
 
-java -jar dist/qpair.jar native-check
-# platform=linux-x86_64  native=qpair-native/2  supabaseConfigured=true
 ```
 
-Outputs: `dist/qpair.jar` (all-in-one packer), `dist/qpair-runtime.jar`,
+Outputs: `dist/qpair.jar` (Android packer tool),
 `dist/android/classes.dex` + `dist/android/lib/<abi>/libqpair_native.so`
-(arm64-v8a, armeabi-v7a, x86_64, x86), packed samples.
+(arm64-v8a, armeabi-v7a only), packed samples.
 
 In CI, set repo secrets `QPAIR_SUPABASE_URL` + `QPAIR_SUPABASE_ANON_KEY`
 and re-run the **build** workflow to refresh the release artifact
@@ -124,14 +118,6 @@ Notes:
   unless `--strict` is used.
 - AAB input is not packed directly - build an APK/APKS from it first
   (bundletool `build-apks`), pack that, and distribute the APKS/APK.
-
-## Pack a JAR
-
-```bash
-java -jar dist/qpair.jar --in app.jar --out app-qpair.jar \
-  --main com.example.Main --app-id com.example.app
-QPAIR_LICENSE_KEY=QPAIR-.... java -jar app-qpair.jar
-```
 
 ## Test in a VM (emulator)
 

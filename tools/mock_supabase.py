@@ -13,7 +13,7 @@ Environment:
   QPAIR_MOCK_PORT       listen port (default 8765)
 
 The Android emulator reaches this server on the host via 10.0.2.2;
-desktop tests use 127.0.0.1. Never use this in production.
+build/VM tests use 127.0.0.1 / 10.0.2.2. Never use this in production.
 """
 import base64
 import hashlib

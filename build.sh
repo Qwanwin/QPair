@@ -1,110 +1,30 @@
 #!/usr/bin/env bash
-# QPair build: desktop JAR packer/runtime + Android APK/APKS shell.
-#
-# Outputs:
-#   dist/qpair.jar                  all-in-one packer (JAR/APK/APKS) + runtime
-#   dist/qpair-runtime.jar          desktop runtime + native libs
-#   dist/native/<platform>/         desktop native library
-#   dist/android/classes.dex        Android stub dex
-#   dist/android/lib/<abi>/         Android native libraries
-#   dist/sample-qpair.jar           packed desktop sample
-#   dist/sample.apk                 unpacked Android sample (debug-signed)
-#   dist/sample-qpair.apk           packed Android sample (debug-signed)
-#   dist/sample-qpair.apks          packed APKS sample (base + config split)
-#
-# The Supabase link is baked hidden into the native libraries from
-# QPAIR_SUPABASE_URL + QPAIR_SUPABASE_ANON_KEY (CI secrets). Android may use
-# a different origin via QPAIR_ANDROID_SUPABASE_URL (emulator mock tests use
-# http://10.0.2.2:8765 while desktop uses http://127.0.0.1:8765). Without
-# them the native lib reports supabaseConfigured=false and fails closed.
-#
-# Needs: JDK 17+, Python 3, a C++ compiler. Android outputs additionally
-# need an SDK (build-tools + platform) and NDK; set QPAIR_REQUIRE_ANDROID=1
-# to fail instead of skipping Android when they are missing (CI does).
+# QPair build - ARM Android only (arm64-v8a + armeabi-v7a). No Linux desktop target.
+# Requires: JDK 17+, Android SDK + NDK, python3.
+# Usage: ANDROID_HOME=/path/to/sdk ./build.sh
+# Outputs: dist/qpair.jar (Android packer tool), dist/android/lib/<arm-abi>/libqpair_native.so,
+#          dist/sample-android.apk, dist/sample-qpair.apk (packed).
 set -euo pipefail
 cd "$(dirname "$0")"
 
-OS="$(uname -s)"
-ARCH="$(uname -m)"
-case "$ARCH" in
-  x86_64|amd64) ARCH=x86_64 ;;
-  aarch64|arm64) ARCH=aarch64 ;;
-esac
-case "$OS" in
-  Linux) PLATFORM="linux-$ARCH"; LIB="libqpair_native.so" ;;
-  Darwin) PLATFORM="macos-$ARCH"; LIB="libqpair_native.dylib" ;;
-  *) echo "unsupported OS for native build: $OS" >&2; exit 1 ;;
-esac
-
 JAVA_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
-CXX="${CXX:-$(command -v g++ || command -v clang++)}"
 rm -rf build dist
-mkdir -p build/classes build/generated/desktop build/generated/android \
-  "dist/native/$PLATFORM" dist/android/lib
+mkdir -p build/classes build/android-classes dist/android/lib
 
-# ---------- native config (desktop + Android origins) ----------
-python3 tools/gen_native_config.py build/generated/desktop/qpair_config.h
+# ---------- native config (Android origin) ----------
 if [ -n "${QPAIR_ANDROID_SUPABASE_URL:-}" ]; then
-  QPAIR_SUPABASE_URL="$QPAIR_ANDROID_SUPABASE_URL" \
-    python3 tools/gen_native_config.py build/generated/android/qpair_config.h
+  QPAIR_SUPABASE_URL="$QPAIR_ANDROID_SUPABASE_URL" python3 tools/gen_native_config.py build/generated/android/qpair_config.h
 else
-  cp build/generated/desktop/qpair_config.h build/generated/android/qpair_config.h
+  python3 tools/gen_native_config.py build/generated/android/qpair_config.h
 fi
 
-# ---------- desktop Java (core runtime + packer, no Android sources) ----------
-find runtime/src/main/java/io/qpair/core packer/src/main/java -name '*.java' \
-  > build/sources.txt
-javac -encoding UTF-8 -d build/classes @build/sources.txt
-
-# ---------- desktop native ----------
-"$CXX" -O2 -fPIC -shared -std=c++17 -fvisibility=hidden \
-  -Ibuild/generated/desktop \
-  -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I"$JAVA_HOME/include/darwin" \
-  runtime/src/main/cpp/qpair_native.cpp -o "dist/native/$PLATFORM/$LIB" \
-  -ldl 2>/dev/null || \
-"$CXX" -O2 -fPIC -shared -std=c++17 -fvisibility=hidden \
-  -Ibuild/generated/desktop \
-  -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I"$JAVA_HOME/include/darwin" \
-  runtime/src/main/cpp/qpair_native.cpp -o "dist/native/$PLATFORM/$LIB"
-mkdir -p "build/classes/natives/$PLATFORM"
-cp "dist/native/$PLATFORM/$LIB" "build/classes/natives/$PLATFORM/$LIB"
-
+# ---------- Packer (build-host tool; Android ARM target only) ----------
+find packer/src/main/java -name '*.java' > build/sources.txt
+echo runtime/src/main/java/io/qpair/core/Crypto.java >> build/sources.txt
+"$JAVAC" --release 17 -d build/classes @build/sources.txt
 printf 'Main-Class: io.qpair.packer.Main\n' > build/manifest.mf
-jar cfm dist/qpair.jar build/manifest.mf -C build/classes .
-jar cf dist/qpair-runtime.jar -C build/classes io -C build/classes natives
-
-echo "== native check =="
-java -jar dist/qpair.jar native-check
-
-# ---------- desktop sample: pack + run through the mock Supabase ----------
-mkdir -p build/sample-classes
-find sample -name '*.java' > build/sample-sources.txt
-javac -encoding UTF-8 -d build/sample-classes @build/sample-sources.txt
-jar cfe build/sample.jar demo.Hello -C build/sample-classes .
-java -jar dist/qpair.jar --in build/sample.jar --out dist/sample-qpair.jar \
-  --main demo.Hello --app-id demo.hello | tee build/sample-jar-pack.log
-JAR_LICENSE="$(sed -n 's/.*license_key  = //p' build/sample-jar-pack.log | awk '{print $1}')"
-JAR_KEY="$(sed -n 's/.*key_b64      = //p' build/sample-jar-pack.log | awk '{print $1}')"
-case "${QPAIR_SUPABASE_URL:-}" in
-  *127.0.0.1*|*localhost*)
-    echo "== desktop sample run (mock Supabase) =="
-    QPAIR_MOCK_APP_ID=demo.hello QPAIR_MOCK_LICENSE="$JAR_LICENSE" \
-      QPAIR_MOCK_KEY_B64="$JAR_KEY" QPAIR_MOCK_PORT=8765 \
-      python3 tools/mock_supabase.py > build/mock.log 2>&1 &
-    MOCK_PID=$!
-    trap 'kill $MOCK_PID 2>/dev/null || true' EXIT
-    for _ in $(seq 1 30); do
-      curl -fsS http://127.0.0.1:8765/health >/dev/null 2>&1 && break
-      sleep 0.3
-    done
-    QPAIR_LICENSE_KEY="$JAR_LICENSE" java -jar dist/sample-qpair.jar
-    kill "$MOCK_PID" 2>/dev/null || true
-    trap - EXIT
-    ;;
-  *)
-    echo "desktop sample run skipped (needs a local mock Supabase URL)"
-    ;;
-esac
+"$JAR" cfm dist/qpair.jar build/manifest.mf -C build/classes .
+echo '[ok] dist/qpair.jar (Android packer)'
 
 # ---------- Android ----------
 SDK=""
@@ -132,10 +52,10 @@ else
   echo "Android SDK: $SDK (build-tools $BUILD_TOOLS)"
   echo "Android NDK: $NDK"
 
-  # Stub dex: core (minus desktop-only launcher/classloader) + android shell.
+  # Stub dex: core + android shell (ARM Android only).
   mkdir -p build/android-classes build/android-dex
   find runtime/src/main/java/io/qpair/core runtime/src/main/java/io/qpair/android \
-      -name '*.java' ! -name 'QPairLauncher.java' ! -name 'QPairClassLoader.java' \
+      -name '*.java' \
       > build/android-sources.txt
   javac -encoding UTF-8 --release 11 -classpath "$ANDROID_JAR" \
     -classpath "$ANDROID_JAR" -d build/android-classes @build/android-sources.txt
@@ -144,13 +64,11 @@ else
     $(find build/android-classes -name '*.class')
   cp build/android-dex/classes.dex dist/android/classes.dex
 
-  # Native libraries per ABI (static libc++: no extra .so in the APK).
+  # Native libraries per ARM ABI (arm64-v8a + armeabi-v7a only) (static libc++: no extra .so in the APK).
   NDK_BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
   [ -d "$NDK_BIN" ] || NDK_BIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"
   for spec in "arm64-v8a:aarch64-linux-android26" \
-              "armeabi-v7a:armv7a-linux-androideabi26" \
-              "x86_64:x86_64-linux-android26" \
-              "x86:i686-linux-android26"; do
+              "armeabi-v7a:armv7a-linux-androideabi26"; do
     ABI="${spec%%:*}"; TARGET="${spec##*:}"
     mkdir -p "dist/android/lib/$ABI"
     "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -fvisibility=hidden \
@@ -239,7 +157,7 @@ apk_names, apk = names('dist/sample-qpair.apk')
 for required in ('classes.dex', 'assets/qpair/config.properties',
                  'assets/qpair/payload/base-classes.qdex',
                  'lib/arm64-v8a/libqpair_native.so',
-                 'lib/x86_64/libqpair_native.so'):
+                 'lib/armeabi-v7a/libqpair_native.so'):
     assert required in apk_names, f'missing {required} in packed APK'
 manifest = apk['AndroidManifest.xml']
 for marker in ('QPairApplication', 'QPairStartupActivity',
@@ -264,7 +182,7 @@ fi
 for secret in "${QPAIR_SUPABASE_URL:-}" "${QPAIR_ANDROID_SUPABASE_URL:-}" \
               "${QPAIR_SUPABASE_ANON_KEY:-}"; do
   if [ -n "$secret" ]; then
-    for artifact in dist/qpair.jar dist/sample-qpair.jar \
+    for artifact in dist/qpair.jar \
         dist/sample-qpair.apk dist/sample-qpair.apks; do
       if [ -f "$artifact" ] && grep -a -F -q "$secret" "$artifact"; then
         echo "SECRET LEAK: Supabase link found in plaintext in $artifact" >&2

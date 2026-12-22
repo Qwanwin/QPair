@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
  * (URL, headers and JSON body - including the license) in C++ and calls this
  * method through JNI only to move bytes over TLS. No secret is present in
  * bytecode or in the APK/AAB string table; values exist in Java strings only
- * for the duration of one request. On desktop the native layer uses libcurl
+ * for the duration of one request. The native layer calls back into this transport
  * directly and never calls this class.
  *
  * <p>Return format: {@code "<status>\n<body>"}, or {@code null} on a

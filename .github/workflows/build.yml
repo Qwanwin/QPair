@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Full build against a local mock Supabase: desktop JAR pack+run,
-  # Android stub/native for 4 ABIs, sample APK + APKS pack and verify.
+  # Full build against a local mock Supabase: ARM Android only
+  # (arm64-v8a + armeabi-v7a), sample APK + APKS pack and verify.
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -38,8 +38,18 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-}"
           ls "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platforms"
           ls "$ANDROID_HOME/ndk" || true
-      - name: Build everything (JAR + Android APK/APKS, mock Supabase)
+      - name: Build ARM Android (packer + APK/APKS, mock Supabase)
         run: bash ./build.sh
+      - name: Verify ARM-only artifacts
+        run: |
+          test -f dist/android/lib/arm64-v8a/libqpair_native.so
+          test -f dist/android/lib/armeabi-v7a/libqpair_native.so
+          test ! -e dist/android/lib/x86_64
+          test ! -e dist/android/lib/x86
+          test ! -e dist/sample-qpair.jar
+          unzip -l dist/sample-qpair.apk | grep -q 'lib/arm64-v8a/libqpair_native.so'
+          unzip -l dist/sample-qpair.apk | grep -q 'lib/armeabi-v7a/libqpair_native.so'
+          ! unzip -l dist/sample-qpair.apk | grep -qE 'lib/(x86|x86_64)/'
       - name: Upload artifacts
         uses: actions/upload-artifact@v5
         with:
@@ -105,15 +115,12 @@ jobs:
             exit 0
           fi
           bash ./build.sh
-          java -jar dist/qpair.jar native-check
       - name: Upload release artifacts
         uses: actions/upload-artifact@v5
         with:
           name: qpair-release
           path: |
             dist/qpair.jar
-            dist/qpair-runtime.jar
             dist/android/
-            dist/native/
             dist/README.txt
           if-no-files-found: ignore

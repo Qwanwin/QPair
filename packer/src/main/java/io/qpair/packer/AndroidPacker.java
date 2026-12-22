@@ -281,6 +281,7 @@ final class AndroidPacker {
         Path so = abiDir.resolve("libqpair_native.so");
         if (!Files.exists(so)) continue;
         String abi = abiDir.getFileName().toString();
+            if (!abi.equals("arm64-v8a") && !abi.equals("armeabi-v7a")) continue; // ARM Android only
         if (!existingAbis.isEmpty() && !existingAbis.contains(abi)) continue;
         libs.put("lib/" + abi + "/libqpair_native.so", Files.readAllBytes(so));
       }
@@ -291,7 +292,7 @@ final class AndroidPacker {
     }
     for (String abi : existingAbis) {
       if (!libs.containsKey("lib/" + abi + "/libqpair_native.so")) {
-        warnings.add("no QPair native library for ABI " + abi
+        warnings.add("no QPair native library (ARM Android only: arm64-v8a/armeabi-v7a) for ABI " + abi
             + " present in the APK; that ABI will fail to start");
       }
     }

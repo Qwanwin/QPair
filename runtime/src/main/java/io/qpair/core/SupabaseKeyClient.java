@@ -1,15 +1,12 @@
 package io.qpair.core;
 
-import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.Base64;
 
 /**
  * Resolves the AES payload key for a packed app.
  *
- * <p>Order (desktop): {@code QPAIR_KEY_B64} (offline/dev override), else the
- * native Supabase RPC with {@code QPAIR_LICENSE_KEY}. On Android the stub
+ * <p>Android (ARM) only: the stub
  * passes the license the user entered in the license activity plus a hashed
  * device id; the license is never baked into the APK.
  *
@@ -20,17 +17,6 @@ import java.util.Base64;
  */
 public final class SupabaseKeyClient {
   private SupabaseKeyClient() {}
-
-  public static byte[] resolveKey(String appId) { return resolveKey(appId,"",""); } public static byte[] resolveKey(String appId,String sig,String build) {
-    String direct = env("QPAIR_KEY_B64");
-    if (direct != null) return decodeKey(direct);
-    String license = env("QPAIR_LICENSE_KEY");
-    if (license == null) {
-      throw new IllegalStateException(
-          "LICENSE: set QPAIR_LICENSE_KEY (or QPAIR_KEY_B64 for offline dev)");
-    }
-    return resolveKey(appId,license,desktopDeviceId(),sig,build);
-  }
 
   public static byte[] resolveKey(String appId, String license, String deviceId, String sig, String build) {
     if (license == null || license.trim().isEmpty()) {
@@ -54,18 +40,6 @@ public final class SupabaseKeyClient {
     throw new IllegalStateException(lastError);
   }
 
-  /** Stable, non-reversible device fingerprint for desktop installs. */
-  public static String desktopDeviceId() {
-    try {
-      String host = InetAddress.getLocalHost().getHostName();
-      String raw = host + "|" + System.getProperty("user.name", "")
-          + "|" + System.getProperty("os.name", "") + "|" + System.getProperty("os.arch", "");
-      return sha256Hex(raw);
-    } catch (Exception e) {
-      return "desktop-unknown";
-    }
-  }
-
   public static String sha256Hex(String raw) {
     try {
       byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -76,21 +50,6 @@ public final class SupabaseKeyClient {
     } catch (Exception e) {
       throw new IllegalStateException(e);
     }
-  }
-
-  private static byte[] decodeKey(String b64) {
-    byte[] key = Base64.getDecoder().decode(b64.trim());
-    if (key.length != Crypto.KEY_BYTES) {
-      Crypto.wipe(key);
-      throw new IllegalStateException("CONFIG: QPAIR_KEY_B64 must decode to 32 bytes");
-    }
-    return key;
-  }
-
-  private static String env(String name) {
-    String v = System.getenv(name);
-    if (v == null || v.trim().isEmpty()) v = System.getProperty(name);
-    return v == null || v.trim().isEmpty() ? null : v.trim();
   }
 
   private static void sleep(long ms) {

@@ -19,7 +19,7 @@
 //    name + pinned signing certificate + patched slots and refuses
 //    debugger-traced processes (and, in strict mode, root/emulator).
 //
-// HTTPS: desktop dlopens the system libcurl; Android has no public libcurl,
+// HTTPS: Android Java transport (NativeTransport) via JNI callback,
 // so native builds the request and moves bytes through a JNI transport
 // (HttpURLConnection) - secrets still originate and end in native code.
 #include <jni.h>
@@ -32,10 +32,6 @@
 
 #include "qpair_config.h"  // generated, gitignored - see tools/gen_native_config.py
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <dlfcn.h>
 #include <unistd.h>
 #endif
 #if defined(__ANDROID__)
@@ -279,7 +275,6 @@ std::string fromJString(JNIEnv* env, jstring s) {
 
 struct HttpResult { long status = 0; std::string body; bool transportOk = false; };
 
-#if defined(__ANDROID__)
 HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& anon,
                     const std::string& json) {
   HttpResult result;
@@ -308,105 +303,7 @@ HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& anon
   secureZero(resp);
   return result;
 }
-#else
-// Desktop: dlopen system libcurl (no link-time dependency, no headers).
-using CurlEasyInit = void* (*)();
-using CurlEasySetopt = int (*)(void*, int, ...);
-using CurlEasyPerform = int (*)(void*);
-using CurlEasyGetinfo = int (*)(void*, int, ...);
-using CurlEasyCleanup = void (*)(void*);
-using CurlSlistAppend = void* (*)(void*, const char*);
-using CurlSlistFreeAll = void (*)(void*);
-using CurlGlobalInit = int (*)(long);
-
-size_t writeCallback(char* ptr, size_t size, size_t nmemb, void* userdata) {
-  auto* body = static_cast<std::string*>(userdata);
-  size_t total = size * nmemb;
-  if (body->size() + total > 65536) return 0;  // bounded response
-  body->append(ptr, total);
-  return total;
 }
-
-void* loadCurl() {
-#if defined(_WIN32)
-  const char* names[] = {"libcurl.dll", "curl.dll"};
-  for (const char* n : names) if (void* h = (void*)LoadLibraryA(n)) return h;
-  return nullptr;
-#else
-  const char* names[] = {"libcurl.so.4", "libcurl.so", "libcurl.dylib",
-                         "/opt/homebrew/opt/curl/lib/libcurl.dylib",
-                         "/usr/local/opt/curl/lib/libcurl.dylib"};
-  for (const char* n : names) if (void* h = dlopen(n, RTLD_NOW)) return h;
-  return nullptr;
-#endif
-}
-
-template <typename T> T sym(void* handle, const char* name) {
-#if defined(_WIN32)
-  return reinterpret_cast<T>((void*)GetProcAddress((HMODULE)handle, name));
-#else
-  return reinterpret_cast<T>(dlsym(handle, name));
-#endif
-}
-
-HttpResult httpPost(JNIEnv*, const std::string& url, const std::string& anon,
-                    const std::string& json) {
-  HttpResult result;
-  void* handle = loadCurl();
-  if (!handle) { setError("NETWORK: libcurl not found on this system"); return result; }
-  auto globalInit = sym<CurlGlobalInit>(handle, "curl_global_init");
-  auto easyInit = sym<CurlEasyInit>(handle, "curl_easy_init");
-  auto setopt = sym<CurlEasySetopt>(handle, "curl_easy_setopt");
-  auto perform = sym<CurlEasyPerform>(handle, "curl_easy_perform");
-  auto getinfo = sym<CurlEasyGetinfo>(handle, "curl_easy_getinfo");
-  auto cleanup = sym<CurlEasyCleanup>(handle, "curl_easy_cleanup");
-  auto slistAppend = sym<CurlSlistAppend>(handle, "curl_slist_append");
-  auto slistFree = sym<CurlSlistFreeAll>(handle, "curl_slist_free_all");
-  if (!easyInit || !setopt || !perform || !getinfo || !cleanup || !slistAppend) {
-    setError("NETWORK: libcurl symbols missing");
-    return result;
-  }
-  if (globalInit) globalInit(3 /* CURL_GLOBAL_ALL */);
-  void* curl = easyInit();
-  if (!curl) return result;
-  void* headers = nullptr;
-  headers = slistAppend(headers, "Content-Type: application/json");
-  headers = slistAppend(headers, "Accept: application/json");
-  std::string apikey = "apikey: " + anon;
-  std::string auth = "Authorization: Bearer " + anon;
-  headers = slistAppend(headers, apikey.c_str());
-  headers = slistAppend(headers, auth.c_str());
-  headers = slistAppend(headers, "X-Client-Info: qpair/2");
-  setopt(curl, 10002 /*URL*/, url.c_str());
-  setopt(curl, 47 /*POST*/, 1L);
-  setopt(curl, 10015 /*POSTFIELDS*/, json.c_str());
-  setopt(curl, 60 /*POSTFIELDSIZE*/, (long)json.size());
-  setopt(curl, 10023 /*HTTPHEADER*/, headers);
-  setopt(curl, 20011 /*WRITEFUNCTION*/, (void*)&writeCallback);
-  setopt(curl, 10001 /*WRITEDATA*/, (void*)&result.body);
-  setopt(curl, 13 /*TIMEOUT*/, 10L);
-  setopt(curl, 78 /*CONNECTTIMEOUT*/, 8L);
-  setopt(curl, 64 /*SSL_VERIFYPEER*/, 1L);
-  setopt(curl, 81 /*SSL_VERIFYHOST*/, 2L);
-  setopt(curl, 52 /*FOLLOWLOCATION*/, 0L);
-  setopt(curl, 172 /*NOSIGNAL*/, 1L);
-  int rc = perform(curl);
-  long status = 0;
-  getinfo(curl, 2097154 /*RESPONSE_CODE*/, &status);
-  result.status = status;
-  result.transportOk = (rc == 0 && status > 0);
-  if (slistFree) slistFree(headers);
-  cleanup(curl);
-  secureZero(apikey);
-  secureZero(auth);
-  if (!result.transportOk && g_error.rfind("NETWORK:", 0) != 0) {
-    setError("NETWORK: HTTPS request failed (curl " + std::to_string(rc) + ")");
-  } else if (!result.transportOk) {
-    setError("NETWORK: HTTPS request failed (curl " + std::to_string(rc) + ")");
-  }
-  return result;
-}
-#endif
 
 int tracerPid() {
 #if defined(__linux__) || defined(__ANDROID__)

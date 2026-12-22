@@ -135,7 +135,7 @@ end if;
      or p_device_id !~ '^[A-Za-z0-9._:-]+$'
      or length(coalesce(p_app_id,'')) > 128
      or length(coalesce(p_license_key,'')) > 256
-     or p_platform not in ('','android','desktop')
+     or p_platform not in ('','android','android-aarch64','android-arm')
      or (p_sig_hash <> '' and p_sig_hash !~ '^[0-9a-f]{64}$')
      or (p_build_hash <> '' and p_build_hash !~ '^[0-9a-f]{64}$') then
     raise exception 'invalid license' using errcode='28000';

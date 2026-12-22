@@ -9,7 +9,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * AES-256-GCM helpers shared by the packer, the desktop runtime and the
+ * AES-256-GCM helpers shared by the packer and the Android runtime and the
  * Android stub. Wire format: 12-byte random IV || ciphertext || 16-byte tag.
  *
  * <p>Every payload entry is encrypted with additional authenticated data

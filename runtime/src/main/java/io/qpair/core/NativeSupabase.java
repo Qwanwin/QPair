@@ -1,96 +1,25 @@
 package io.qpair.core;
 
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.util.Locale;
-
-/**
- * JNI bridge to the native (C++) layer.
- *
- * <p>The Supabase URL + anon key never exist in Java bytecode or in the
- * APK/JAR string table: they are XOR-encoded into the native library at
- * build time (from CI secrets) and decoded only inside native code.
- *
- * <p>Loading differs by platform, PairIP-style:
- * <ul>
- *   <li>Android: the packer places {@code lib/<abi>/libqpair_native.so} in
- *       the APK/APKS and the stub calls {@link System#loadLibrary}.</li>
- *   <li>Desktop JAR: the library ships under {@code natives/<os>-<arch>/}
- *       and is extracted to a private temp file.</li>
- * </ul>
- * The packer patches two 32-byte slots in every copy of the library: the
- * payload key share and the SHA-256 of the config-signing public key.
- */
+/** JNI bridge to libqpair_native.so. ARM Android only (arm64-v8a / armeabi-v7a). */
 public final class NativeSupabase {
-  private static boolean loaded;
+    private static boolean loaded;
+    private NativeSupabase() {}
 
-  private NativeSupabase() {}
-
-  public static boolean isAndroid() {
-    String vm = System.getProperty("java.vm.name", "");
-    String vendor = System.getProperty("java.vendor", "");
-    return vm.toLowerCase(Locale.ROOT).contains("dalvik")
-        || vendor.toLowerCase(Locale.ROOT).contains("android")
-        || System.getenv("ANDROID_ROOT") != null;
-  }
-
-  public static String platform() {
-    String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
-    String cpu;
-    if (arch.contains("aarch64") || arch.contains("arm64")) cpu = "aarch64";
-    else if (arch.contains("arm")) cpu = "arm";
-    else if (arch.contains("64")) cpu = "x86_64";
-    else cpu = "x86";
-    if (isAndroid()) return "android-" + cpu;
-    String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-    if (os.contains("win")) return "windows-" + cpu;
-    if (os.contains("mac") || os.contains("darwin")) return "macos-" + cpu;
-    return "linux-" + cpu;
-  }
-
-  public static synchronized void ensureLoaded() {
-    if (loaded) return;
-    if (isAndroid()) {
-      try {
-        System.loadLibrary("qpair_native");
-        loaded = true;
-        return;
-      } catch (UnsatisfiedLinkError e) {
-        throw new IllegalStateException(
-            "libqpair_native.so missing for this ABI (" + platform() + ")", e);
-      }
+    public static String platform() {
+        String arch = System.getProperty("os.arch", "");
+        if (arch.contains("aarch64") || arch.contains("arm64")) return "android-aarch64";
+        if (arch.contains("arm")) return "android-arm";
+        return "android-" + arch;
     }
-    String lib = libFileName();
-    String resource = "/natives/" + platform() + "/" + lib;
-    try (InputStream in = NativeSupabase.class.getResourceAsStream(resource)) {
-      if (in == null) {
-        // Development / system-installed fallback.
-        System.loadLibrary("qpair_native");
+
+    static synchronized void ensureLoaded() {
+        if (loaded) return;
+        try { System.loadLibrary("qpair_native"); }
+        catch (UnsatisfiedLinkError e) { throw new IllegalStateException("libqpair_native.so missing for " + platform() + " (ARM Android only)", e); }
         loaded = true;
-        return;
-      }
-      Path dir = Files.createTempDirectory("qpair-native-");
-      Path out = dir.resolve(lib);
-      Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
-      out.toFile().setExecutable(true, true);
-      out.toFile().setReadable(true, true);
-      System.load(out.toAbsolutePath().toString());
-      loaded = true;
-    } catch (Exception e) {
-      throw new IllegalStateException("failed to load native library " + resource, e);
     }
-  }
 
-  private static String libFileName() {
-    String p = platform();
-    if (p.startsWith("windows")) return "qpair_native.dll";
-    if (p.startsWith("macos")) return "libqpair_native.dylib";
-    return "libqpair_native.so";
-  }
-
-  /** True when a Supabase link was baked into this native build. */
+    /** True when a Supabase link was baked into this native build. */
   public static boolean check() {
     ensureLoaded();
     return nativeCheck();
