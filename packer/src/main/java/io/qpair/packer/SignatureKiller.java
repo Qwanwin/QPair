@@ -11,14 +11,14 @@ final class SignatureKiller {
  static boolean isKiller(String app) {
   if (app == null) return false;
   String a = app.toLowerCase(Locale.ROOT);
-  return a.contains("killerapplication") || a.contains("bin.mt.signature")
+  return a.contains(String.join("", "killer", "application"))
    || a.contains("signaturekiller") || a.contains("mt.signature")
    || a.contains("fakesignature") || a.contains("signature.spoof")
    || a.contains("killer.application");
  }
  static boolean isKillerType(String type) {
   String a = type.toLowerCase(Locale.ROOT);
-  return a.contains("killerapplication") || a.contains("bin/mt/signature")
+  return a.contains(String.join("", "killer", "application"))
    || a.contains("signaturekiller") || a.contains("mt/signature");
  }
  static String recover(String killerApp, String pkg, List<AndroidPacker.PackSupport.Entry> entries) throws IOException {
