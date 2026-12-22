@@ -45,7 +45,7 @@ final class RegistrationClient {
 
   private RegistrationClient() {}
 
-  static Config load() throws Exception {
+  private static void mergeNonBlank(Properties target, Properties source) { for (String key : source.stringPropertyNames()) { String value = source.getProperty(key); if (value != null && !value.isBlank()) target.setProperty(key, value.trim()); } } private static void loadEmbedded(Properties target) { for (String resource : new String[]{"/io/qpair/packer/release.properties", "/config/release.properties", "/release.properties"}) { try (InputStream in = RegistrationClient.class.getResourceAsStream(resource)) { if (in != null) { Properties p = new Properties(); p.load(in); mergeNonBlank(target, p); } } catch (IOException ignored) {} ClassLoader loader = RegistrationClient.class.getClassLoader(); if (loader != null) { try (InputStream in = loader.getResourceAsStream(resource.substring(1))) { if (in != null) { Properties p = new Properties(); p.load(in); mergeNonBlank(target, p); } } catch (IOException ignored) {} } } } private static void loadExternalOptional(Properties target) { java.util.List<Path> candidates = new java.util.ArrayList<>(); try { Path location = Path.of(RegistrationClient.class.getProtectionDomain().getCodeSource().getLocation().toURI()); Path dir = Files.isDirectory(location) ? location : location.getParent(); if (dir != null) { candidates.add(dir.resolve("config").resolve("release.properties")); candidates.add(dir.resolve("release.properties")); } } catch (Exception ignored) {} candidates.add(Path.of("config", "release.properties")); candidates.add(Path.of("release.properties")); for (Path candidate : candidates) { if (Files.isRegularFile(candidate)) { try (InputStream in = Files.newInputStream(candidate)) { Properties p = new Properties(); p.load(in); mergeNonBlank(target, p); } catch (IOException ignored) {} } } } static Config load() throws Exception {
     Properties file = new Properties();
     if (Files.exists(CONFIG_PATH, LinkOption.NOFOLLOW_LINKS)) {
       if (Files.isSymbolicLink(CONFIG_PATH) || !Files.isRegularFile(CONFIG_PATH)) {
@@ -57,10 +57,10 @@ final class RegistrationClient {
       }
     }
 
-    Properties defaults = new Properties();
+    Properties defaults = new Properties(); loadEmbedded(defaults); loadExternalOptional(defaults);
     try (InputStream in = RegistrationClient.class
         .getResourceAsStream("/io/qpair/packer/release.properties")) {
-      if (in != null) defaults.load(in);
+      if (in != null) { Properties embeddedOnce = new Properties(); embeddedOnce.load(in); mergeNonBlank(defaults, embeddedOnce); }
     }
     String endpoint = firstNonBlank(System.getenv("QPAIR_PACKER_ENDPOINT"),
         firstNonBlank(file.getProperty("endpoint"), defaults.getProperty("supabase_url")));
