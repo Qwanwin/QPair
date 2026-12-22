@@ -21,9 +21,9 @@ fi
 # ---------- Packer (build-host tool; Android ARM target only) ----------
 find packer/src/main/java -name '*.java' > build/sources.txt
 echo runtime/src/main/java/io/qpair/core/Crypto.java >> build/sources.txt
-"$JAVAC" --release 17 -d build/classes @build/sources.txt
+javac --release 17 -d build/classes @build/sources.txt
 printf 'Main-Class: io.qpair.packer.Main\n' > build/manifest.mf
-"$JAR" cfm dist/qpair.jar build/manifest.mf -C build/classes .
+jar cfm dist/qpair.jar build/manifest.mf -C build/classes .
 echo '[ok] dist/qpair.jar (Android packer)'
 
 # ---------- Android ----------
