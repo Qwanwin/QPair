@@ -85,6 +85,7 @@ dump_ui | grep -q 'QPAIR_SAMPLE_OK' \
   || { echo "FAIL: sample UI not visible after activation" >&2; dump_ui >&2; adb logcat -d | grep -E 'QPAIR|QPair|AndroidRuntime|FATAL' | tail -80 >&2 || true; exit 1; }
 echo "native-link: sample library must report ExecuteProgram=0"
 adb logcat -d | grep -E "QPairSample.*ExecuteProgram=0" || { echo "FAIL: no QPairSample ExecuteProgram=0 log"; adb logcat -d | tail -n 80; exit 1; }
+adb logcat -d | grep method-vm || true
 adb logcat -d | grep -q "method-vm vmSample=114" || { echo "FAIL: method VM sample !=114"; adb logcat -d | tail -n 80; exit 1; }
 curl -fsS http://127.0.0.1:8765/health
 echo
