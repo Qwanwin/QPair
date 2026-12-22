@@ -6,6 +6,7 @@ import java.io.*;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.*;
 import java.security.cert.CertificateFactory; import java.security.cert.X509Certificate;
 import java.time.*;
@@ -32,13 +33,37 @@ final class Signing {
         if (opts.noSign) return null;
         if (opts.keystore != null) {
             String storePass = System.getenv("QPAIR_KS_PASS");
-            if (storePass == null) throw new IOException("set QPAIR_KS_PASS for --keystore");
+            if (!Files.exists(opts.keystore)) {
+                boolean generated = storePass == null || storePass.isBlank();
+                if (generated) storePass = generatePassword();
+                String alias = opts.keyAlias == null ? "qpair" : opts.keyAlias;
+                createKeystore(opts.keystore, alias, storePass);
+                if (generated) writePrivateProps(opts.keystore.toAbsolutePath().resolveSibling("keystore.properties"), storePass, alias, opts.keystore.getFileName().toString());
+                System.out.println("[qpair] created signing keystore " + opts.keystore.toAbsolutePath() + " (alias " + alias + "). Back it up together with keystore.properties: replacing the keystore changes the app signature.");
+            } else if (storePass == null || storePass.isBlank()) {
+                storePass = readPropsPassword(opts.keystore.toAbsolutePath().resolveSibling("keystore.properties"));
+                if (storePass == null) throw new IOException("set QPAIR_KS_PASS for --keystore or restore keystore.properties next to it");
+            }
             String keyPass = System.getenv("QPAIR_KEY_PASS");
             return load(opts.keystore, opts.keyAlias, storePass, keyPass == null ? storePass : keyPass, false);
         }
-        Path debugKs = Paths.get(System.getProperty("user.home"), ".android", "debug.keystore");
-        if (!Files.exists(debugKs)) createDebugKeystore(debugKs);
-        return load(debugKs, "androiddebugkey", "android", "android", true);
+        Path ks = Paths.get("qpair.jks").toAbsolutePath();
+        Path props = ks.resolveSibling("keystore.properties");
+        String envPass = System.getenv("QPAIR_KS_PASS");
+        String pass = envPass;
+        if (!Files.exists(ks)) {
+            boolean generated = pass == null || pass.isBlank();
+            if (generated) pass = generatePassword();
+            String alias = opts.keyAlias == null ? "qpair" : opts.keyAlias;
+            createKeystore(ks, alias, pass);
+            if (generated) writePrivateProps(props, pass, alias, "qpair.jks");
+            System.out.println("[qpair] created signing keystore " + ks + " (alias " + alias + "). Back up qpair.jks together with keystore.properties: replacing the keystore changes the app signature.");
+        } else if (pass == null || pass.isBlank()) {
+            pass = readPropsPassword(props);
+            if (pass == null) throw new IOException("qpair.jks exists but its password was not found; set QPAIR_KS_PASS or restore keystore.properties next to qpair.jks");
+        }
+        String keyPass = System.getenv("QPAIR_KEY_PASS");
+        return load(ks, opts.keyAlias, pass, keyPass == null ? pass : keyPass, false);
     }
 
     private static Signing load(Path path, String alias, String storePass, String keyPass, boolean debug) throws Exception {
@@ -76,7 +101,7 @@ final class Signing {
                 .setInputApk(unsigned.toFile())
                 .setOutputApk(out.toFile())
                 .setMinSdkVersion(Math.max(1, minSdk))
-                .setV1SigningEnabled(minSdk <= 23)
+                .setV1SigningEnabled(true)
                 .setV2SigningEnabled(true)
                 .setV3SigningEnabled(true)
                 .setV4SigningEnabled(false)
@@ -87,23 +112,48 @@ final class Signing {
                 .sign();
     }
 
-    private static void createDebugKeystore(Path path) throws Exception {
+    private static void createKeystore(Path path, String alias, String pass) throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048, new SecureRandom());
         KeyPair keyPair = generator.generateKeyPair();
         X509Certificate cert = selfSigned(keyPair);
         KeyStore ks = KeyStore.getInstance("PKCS12");
         ks.load(null, null);
-        ks.setKeyEntry("androiddebugkey", keyPair.getPrivate(), "android".toCharArray(), new java.security.cert.Certificate[]{cert});
+        ks.setKeyEntry(alias, keyPair.getPrivate(), pass.toCharArray(), new java.security.cert.Certificate[]{cert});
         if (path.getParent() != null) Files.createDirectories(path.getParent());
         try (OutputStream out = Files.newOutputStream(path)) {
-            ks.store(out, "android".toCharArray());
+            ks.store(out, pass.toCharArray());
         }
+    }
+
+    private static String generatePassword() {
+        byte[] bytes = new byte[24];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static void writePrivateProps(Path props, String pass, String alias, String storeFile) throws Exception {
+        String text = "# QPair signing credentials - private, never commit or share. Back up with the keystore.\n"
+                + "storeFile=" + storeFile + "\nstorePassword=" + pass + "\nkeyAlias=" + alias + "\nkeyPassword=" + pass + "\n";
+        try {
+            Files.writeString(props, text, StandardOpenOption.CREATE_NEW);
+        } catch (FileAlreadyExistsException e) {
+            return;
+        }
+        try { Files.setPosixFilePermissions(props, PosixFilePermissions.fromString("rw-------")); } catch (Exception ignored) { }
+    }
+
+    private static String readPropsPassword(Path props) throws Exception {
+        if (!Files.exists(props)) return null;
+        Properties properties = new Properties();
+        try (InputStream in = Files.newInputStream(props)) { properties.load(in); }
+        String value = properties.getProperty("storePassword");
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private static X509Certificate selfSigned(KeyPair keyPair) throws Exception {
         byte[] algId = seq(oid(1, 2, 840, 113549, 1, 1, 11), tlv(0x05, new byte[0]));
-        byte[] name = seq(rdn(2, 5, 4, 3, "Android Debug", false), rdn(2, 5, 4, 10, "Android", false), rdn(2, 5, 4, 6, "US", true));
+        byte[] name = seq(rdn(2, 5, 4, 3, "QPair", false), rdn(2, 5, 4, 10, "QPair", false), rdn(2, 5, 4, 6, "US", true));
         Instant now = Instant.now();
         byte[] validity = seq(time(now.minus(Duration.ofDays(1))), time(now.plus(Duration.ofDays(10000))));
         BigInteger serial = new BigInteger(63, new SecureRandom()).add(BigInteger.ONE);
