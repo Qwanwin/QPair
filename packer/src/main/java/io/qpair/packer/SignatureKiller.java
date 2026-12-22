@@ -31,7 +31,7 @@ final class SignatureKiller {
    } catch (Exception ex) { throw new IOException("signature-killer: cannot parse " + e.name + ": " + ex.getMessage()); }
   }
   Set<String> apps = new TreeSet<>();
-  for (String type : supers.keySet()) if (!isKillerType(type) && !type.startsWith("Lio/qpair/") && isApplication(type, supers)) apps.add(type);
+  for (String type : supers.keySet()) if (!isKillerType(type) && !type.startsWith("Lio/qpair/core/") && isApplication(type, supers)) apps.add(type);
   Set<String> stored = new TreeSet<>(); boolean storedBase = false;
   for (AndroidPacker.PackSupport.Entry e : entries) {
    if (!(e.name.equals("AndroidManifest.xml") || e.name.matches("classes[0-9]*\\.dex") || e.name.startsWith("assets/"))) continue;
@@ -60,7 +60,7 @@ final class SignatureKiller {
   if (s.startsWith("L") && s.endsWith(";") && s.length() > 2) s = s.substring(1, s.length() - 1).replace("/", ".");
   else if (s.startsWith(".") && pkg != null) s = pkg + s;
   else if (!s.contains(".") && pkg != null && s.length() > 0 && Character.isUpperCase(s.charAt(0))) s = pkg + "." + s;
-  if (isKiller(s) || s.startsWith("io.qpair.")) return null;
+  if (isKiller(s) || s.startsWith("io.qpair.core.")) return null;
   String[] parts = s.split("\\."); if (parts.length < 2) return null;
   for (String p : parts) { if (p.isEmpty()) return null;
    for (int i = 0; i < p.length(); i++) { char c = p.charAt(i);
