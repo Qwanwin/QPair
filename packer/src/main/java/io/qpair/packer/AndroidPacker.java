@@ -252,9 +252,9 @@ final class AndroidPacker {
     if (state != null) {
       out.add(new PackSupport.Entry("assets/qpair/vm.properties",
           ZipEntry.DEFLATED, state.state));
-      out.add(new PackSupport.Entry("assets/qpair/state.pub",
+      out.add(new PackSupport.Entry("assets/qpair/vm.pub",
           ZipEntry.DEFLATED, state.pub.getBytes(StandardCharsets.UTF_8)));
-      out.add(new PackSupport.Entry("assets/qpair/state.sig",
+      out.add(new PackSupport.Entry("assets/qpair/vm.sig",
           ZipEntry.DEFLATED, state.sig.getBytes(StandardCharsets.UTF_8)));
     }
     for (Map.Entry<String, byte[]> lib : nativeLibs.entrySet()) {
