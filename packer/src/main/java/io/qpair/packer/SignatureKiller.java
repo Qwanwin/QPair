@@ -39,7 +39,7 @@ final class SignatureKiller {
     String cand = normalize(s, pkg); if (cand == null) continue;
     if (cand.equals("android.app.Application")) storedBase = true;
     String type = "L" + cand.replace(".", "/") + ";";
-    if (apps.contains(type)) stored.add(cand);
+    if (apps.contains(type)) stored.add(cand); for (String at : apps) { String dotted = at.substring(1, at.length() - 1).replace("/", "."); if (s.contains(dotted)) stored.add(dotted); }
    }
   }
   if (stored.size() == 1) { String r = stored.iterator().next();

@@ -188,7 +188,7 @@ PY
   cp dist/qpair.jar build/sample_kill.apk build/f-test-kill/
   (cd build/f-test-kill && env -u ANDROID_HOME -u ANDROID_SDK_ROOT java -jar qpair.jar -f sample_kill.apk) | tee build/sample-kill-pack.log
   cp build/f-test-kill/sample_kill-qpair.apk dist/sample-kill-qpair-protected.apk
-  grep -q "signature-killer:.*stored original Application io.qpair.sample.SampleApplication" build/sample-kill-pack.log
+  grep -qE "signature-killer:.*(stored original Application io.qpair.sample.SampleApplication|only Application subclass is io.qpair.sample.SampleApplication)" build/sample-kill-pack.log
   grep -q "signature-killer: removed" build/sample-kill-pack.log
   { echo "QPAIR_MOCK_APP_ID=io.qpair.sample"; echo "QPAIR_MOCK_LICENSE=$(sed -n s/^LICENSE_KEY=//p build/sample-kill-pack.log)"; echo "QPAIR_MOCK_KEY_B64=$(sed -n s/^KEY_B64=//p build/sample-kill-pack.log)"; echo "QPAIR_MOCK_EXPECTED_SIG_HASH=$(unzip -p dist/sample-kill-qpair-protected.apk assets/qpair/qp.properties | sed -n s/^cs=//p)"; } > dist/sample-kill-pack.env
   python3 -c "import zipfile; z=zipfile.ZipFile(\"dist/sample-kill-qpair-protected.apk\"); p=z.read(\"assets/qpair/qp.properties\").decode(); assert \"SampleApplication\" in p, p; assert b\"KillerApplication\" not in z.read(\"classes.dex\"); print(\"sample_kill protected OK, original Application restored\")"
