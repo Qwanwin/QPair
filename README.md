@@ -46,6 +46,21 @@ runtime: QPairApplication.attachBaseContext
 | `tools/` | Native config generator, mock Supabase, emulator VM test |
 | `build.sh` | Builds everything; `.github/workflows/build.yml` runs it + emulator VM test |
 
+## Signing keystore (backup this)
+
+Signing is v1 + v2 + v3 for the APK and every APKS split. With the simple
+`-f` command and no `--keystore`, QPair creates `qpair.jks` (alias `qpair`)
+in the working folder if it does not exist yet, generates a strong password
+automatically, and saves it only in the private local `keystore.properties`
+file next to the keystore (mode `600` where supported). The password is
+never printed or committed; both files are git-ignored. Later runs reuse
+`qpair.jks` + `keystore.properties`, or `QPAIR_KS_PASS` / `QPAIR_KEY_PASS`
+from the environment if set. **Back up `qpair.jks` and
+`keystore.properties` together** in a safe place (for example an encrypted
+password-manager attachment): if you lose them or generate a new keystore,
+the signing certificate changes, Android will refuse updates over installs
+signed with the old key, and QPair's integrity check will fail closed.
+
 ## Build
 
 Needs JDK 17+, Python 3, a C++ compiler; Android outputs also need an SDK
