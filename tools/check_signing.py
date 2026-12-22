@@ -7,6 +7,10 @@ def check(apk, label):
     out = subprocess.run([apksigner, 'verify', '--verbose', str(apk)], capture_output=True, text=True)
     text = out.stdout + out.stderr
     print(label)
+    with zipfile.ZipFile(apk) as z:
+        print('  META-INF:', [n for n in z.namelist() if n.startswith('META-INF/')])
+    out21 = subprocess.run([apksigner, 'verify', '--verbose', '--min-sdk-version', '21', str(apk)], capture_output=True, text=True)
+    print('  min-sdk 21:', [l.strip() for l in (out21.stdout + out21.stderr).splitlines() if 'Verified using v1' in l])
     for line in text.splitlines():
         if 'Verified using' in line:
             print(' ', line.strip())
