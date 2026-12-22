@@ -61,6 +61,7 @@ jobs:
             dist/sample-qpair-protected.apk
             dist/sample-qpair-protected.apks
             build/sample-pack.env
+            dist/fake-libqpair.so
           if-no-files-found: error
 
   # VM test: boot an Android emulator, install the packed sample, activate
