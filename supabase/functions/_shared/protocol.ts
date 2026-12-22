@@ -17,13 +17,6 @@ export function constantTimeEqual(left: string, right: string): boolean {
   return mismatch === 0;
 }
 
-export function decodeBase64(value: string): Uint8Array {
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(value) || value.length > 3_000_000) {
-    throw new Error("invalid encoding");
-  }
-  const raw = atob(value);
-  return Uint8Array.from(raw, (char) => char.charCodeAt(0));
-}
 
 export function encodeBase64(value: Uint8Array): string {
   let raw = "";
@@ -60,7 +53,18 @@ export function clientAllowed(request: Request): boolean {
   return expected.length >= 20 && constantTimeEqual(expected, supplied);
 }
 
-export function corsHeaders(request: Request): HeadersInit {
+export function decodeBase64(value: string): Uint8Array {
+  // Native clients have shipped both standard and URL-safe Base64, with and
+  // without padding/line wraps. Accept those encodings of the same bytes
+  // instead of failing first activation with invalid_request.
+  const normalized = value.replace(/\s+/g, "").replaceAll("-", "+").replaceAll("_", "/");
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(normalized) || normalized.length > 3_000_000) {
+    throw new Error("invalid encoding");
+  }
+  const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+  const raw = atob(padded);
+  return Uint8Array.from(raw, (char) => char.charCodeAt(0));
+}export function corsHeaders(request: Request): HeadersInit {
   const origin = request.headers.get("origin") ?? "";
   return {
     "access-control-allow-origin": origin || "*",
