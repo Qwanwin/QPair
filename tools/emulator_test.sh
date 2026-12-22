@@ -80,7 +80,7 @@ wait_for_log 'QPAIR_SAMPLE_APP_OK'
 wait_for_log 'QPAIR_SAMPLE_PROVIDER_OK'
 wait_for_log 'QPAIR_SAMPLE_OK'
 sleep 2
-dump_ui | grep -q 'QPAIR_SAMPLE_OK' \
+ui_contains 'QPAIR_SAMPLE_OK' 20 \
   || { echo "FAIL: sample UI not visible after automatic activation" >&2; dump_ui >&2; adb logcat -d | grep -E 'QPAIR|QPair|AndroidRuntime|FATAL' | tail -80 >&2 || true; exit 1; }
 if dump_ui | grep -qE 'License key|License required'; then
   echo "FAIL: default flow exposed a license-entry UI" >&2; exit 1
