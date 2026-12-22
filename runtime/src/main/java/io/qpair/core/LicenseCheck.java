@@ -25,7 +25,7 @@ public final class LicenseCheck {
     if (!VMRunner.check()) {
       throw new IllegalStateException(
           "CONFIG: no License link baked into the native library; rebuild with "
-              + "QPAIR_LICENSE_URL and QPAIR_LICENSE_ANON_KEY set");
+              + "VM: no license link; rebuild");
     }
     long[] backoffMs = {0, 500, 1500};
     String lastError = "NETWORK: key fetch failed";
