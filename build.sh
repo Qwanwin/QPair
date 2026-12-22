@@ -145,9 +145,10 @@ echo "[ok] embedded stub dex + libqpair.so + apksig in dist/qpair.jar"
 # Pack the sample APK; capture license/share for the emulator VM test.
   rm -rf build/f-test && mkdir -p build/f-test
 cp dist/qpair.jar build/sample.apk build/f-test/
-(cd build/f-test && env -u ANDROID_HOME -u ANDROID_SDK_ROOT java -jar qpair.jar -f sample.apk) | tee build/sample-pack.log
+(cd build/f-test && env -u ANDROID_HOME -u ANDROID_SDK_ROOT QPAIR_KS_PASS=qpair-ci-test java -jar qpair.jar -f sample.apk) | tee build/sample-pack.log
 test -f build/f-test/sample-qpair.apk
 cp build/f-test/sample-qpair.apk dist/sample-qpair-protected.apk
+cp build/f-test/qpair.jks dist/qpair-test.jks
   {
     echo "QPAIR_MOCK_APP_ID=io.qpair.sample"
 echo "QPAIR_MOCK_LICENSE=$(sed -n 's/^LICENSE_KEY=//p' build/sample-pack.log)"
@@ -252,6 +253,10 @@ assert any(n.startswith('assets/qpair/qp/') and n.endswith('.bin')
 assert 'classes.dex' not in split_names, 'split still carries plaintext dex'
 print('packed APK/APKS structure OK')
 PY
+test -f build/f-test-apks/qpair.jks
+test -f build/f-test-apks/keystore.properties
+grep -q '^storePassword=' build/f-test-apks/keystore.properties
+python3 tools/check_signing.py "$BUILD_TOOLS/apksigner" dist/sample-qpair-protected.apk dist/sample-kill-qpair-protected.apk dist/sample-qpair-protected.apks dist/sample-qpair-protected-from-apk.apks
 fi
 
 "$BUILD_TOOLS/zipalign" -c -p -v 4 dist/sample-qpair-protected.apk
