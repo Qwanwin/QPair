@@ -332,5 +332,5 @@ for secret in "${QPAIR_LICENSE_URL:-}" "${QPAIR_ANDROID_LICENSE_URL:-}" \
   fi
 done
 
-echo "build OK"
+rm -rf build/f-test-clean && mkdir -p build/f-test-clean/home && cp dist/qpair.jar build/sample.apk build/f-test-clean/ && (cd build/f-test-clean && test ! -e config && env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u QPAIR_SUPABASE_URL -u QPAIR_SUPABASE_PUBLISHABLE_KEY -u QPAIR_SUPABASE_ANON_KEY -u QPAIR_ACTIVATION_VERIFY_KEY HOME="$PWD/home" java -jar qpair.jar -f sample.apk --apks > clean-apks.log 2>&1) && ! grep -q "operator configuration required" build/f-test-clean/clean-apks.log && echo "clean-dir embedded config OK: java -jar qpair.jar -f sample.apk --apks (no config folder)"; echo "build OK"
 ls -R dist | head -50
