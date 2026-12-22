@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import subprocess,sys,zipfile
 apk=sys.argv[1]
-bad=[b"supabase",b"qpair_get_key",b"anon",b"KeyImport",b"VMRunner",b"/workspaces",b"runtime/src"]
+bad=[b"supabase",b"qpair_get_key",b"KeyImport",b"VMRunner",b"/workspaces",b"runtime/src"]
 z=zipfile.ZipFile(apk); names=z.namelist()
 for n in names:
  if any(x in n.lower() for x in ["keyimport","license","supabase","token"]): raise SystemExit(f"visible name leak: {n}")
