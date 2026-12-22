@@ -94,7 +94,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: bash tools/emulator_test.sh
+          script: mkdir -p "$HOME/.android" && cp dist/debug.keystore "$HOME/.android/debug.keystore" && bash tools/emulator_test.sh
 
   # Release build with the real license-server link baked hidden into the native
   # libraries. Set repo secrets QPAIR_SUPABASE_URL + QPAIR_SUPABASE_ANON_KEY
