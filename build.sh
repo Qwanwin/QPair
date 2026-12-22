@@ -99,8 +99,8 @@ else
       -o "build/android/lib/$ABI/libqpair.so"
     echo "native $ABI built"
   mkdir -p "build/sample-native/$ABI"
-  "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -s sample-android/cpp/qpair_sample.cpp -llog -Wl,-soname,libqpair_sample.so -o "build/sample-native/$ABI/libqpair_sample.so"
-  "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -s tools/fake_libqpair.cpp -Wl,-soname,libqpair.so -o "build/sample-native/$ABI/fake-libqpair.so"
+  "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -s sample-android/cpp/qpair_sample.cpp -static-libstdc++ -llog -Wl,-soname,libqpair_sample.so -o "build/sample-native/$ABI/libqpair_sample.so"
+  "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -s tools/fake_libqpair.cpp -static-libstdc++ -Wl,-soname,libqpair.so -o "build/sample-native/$ABI/fake-libqpair.so"
   done
 
   # Sample APK (original, debug-signed) with aapt2 + d8, no Gradle.

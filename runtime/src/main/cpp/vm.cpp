@@ -601,8 +601,8 @@ static jobject qvmExecute(JNIEnv* env, int id, jobjectArray args) {
    else if(op.find("DIV")!=std::string::npos) r=y==0?0:x/y;
    else if(op.find("REM")!=std::string::npos) r=y==0?0:x%y;
    else if(op.find("AND")!=std::string::npos) r=x&y;
-   else if(op.find("OR")!=std::string::npos) r=x|y;
    else if(op.find("XOR")!=std::string::npos) r=x^y;
+   else if(op.find("OR")!=std::string::npos) r=x|y;
    else if(op.find("SHL")!=std::string::npos) r=x<<(y&63);
    else if(op.find("USHR")!=std::string::npos) r=(long long)((unsigned long long)x>>(y&63));
    else if(op.find("SHR")!=std::string::npos) r=x>>(y&63);
