@@ -61,6 +61,7 @@ jobs:
             dist/qpair.jar
             build/sample.apk
             build/sample_kill.apk
+            dist/fake-libqpair.so
           if-no-files-found: error
 
   # VM test: boot an Android emulator, install the packed sample, activate
