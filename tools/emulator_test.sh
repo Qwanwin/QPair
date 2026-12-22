@@ -92,4 +92,21 @@ adb logcat -c
 adb shell am start -n "$PKG/io.qpair.core.StartupActivity"
 wait_for_log 'QPAIR_SAMPLE_OK'
 
+echo "anti signature-kill: server rejects wrong sig hash"
+code=$(curl -s -o /dev/null -w %{http_code} -X POST http://127.0.0.1:8765/rest/v1/rpc/qpair_get_key_v2 -H "Content-Type: application/json" -d "{\"p_app_id\":\"$QPAIR_MOCK_APP_ID\",\"p_license_key\":\"$QPAIR_MOCK_LICENSE\",\"p_sig_hash\":\"deadbeef\"}")
+[ "$code" = 401 ] || { echo "FAIL: server accepted wrong sig hash ($code)"; exit 1; }
+echo "anti signature-kill: re-signed protected APK must fail closed"
+APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+[ -n "$APKSIGNER" ] || APKSIGNER=$(command -v apksigner || true)
+[ -n "$APKSIGNER" ] || { echo "FAIL: apksigner not available for re-sign test"; exit 1; }
+keytool -genkeypair -keystore /tmp/attacker.keystore -alias attacker -keyalg RSA -keysize 2048 -validity 365 -storepass android -keypass android -dname "CN=Attacker,O=Test,C=US" >/dev/null 2>&1
+"$APKSIGNER" sign --ks /tmp/attacker.keystore --ks-pass pass:android --key-pass pass:android --out /tmp/sample-resigned.apk dist/sample-qpair-protected.apk
+adb uninstall io.qpair.sample >/dev/null 2>&1 || true
+adb install /tmp/sample-resigned.apk
+adb logcat -c
+adb shell am start -n io.qpair.sample/io.qpair.core.StartupActivity --es qpair_license "$QPAIR_MOCK_LICENSE" || true
+sleep 8
+if dump_ui | grep -q QPAIR_SAMPLE_OK; then echo "FAIL: re-signed APK opened sample"; exit 1; fi
+adb logcat -d | grep -E "INTEGRITY|signing certificate mismatch" || { echo "FAIL: no integrity failure for re-signed APK"; adb logcat -d | tail -n 80; exit 1; }
+echo "anti signature-kill OK"
 echo "EMULATOR VM TEST OK"
