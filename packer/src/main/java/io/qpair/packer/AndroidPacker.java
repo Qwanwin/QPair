@@ -6,6 +6,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -56,18 +57,20 @@ final class AndroidPacker {
     Path input;
     Path output;
     String appId;
+    String buildId;
     Path stubDex;
     Path nativeDir; // contains <abi>/libqpair.so
     Path keystore;
     String keyAlias;
     boolean debugSign; boolean noSign;
     boolean strict; boolean nativeLink = true; boolean methodVm = true; boolean serverVm;
+    boolean manualActivation;
     String requiredInstaller = "";
   }
 
   static final class Result {
     String serverShareB64;
-    String packageName; String appId; String buildHash; String programB64; String programHash;
+    String packageName; String appId; String buildId; String buildHash; String programB64; String programHash;
     String certSha256;
     boolean signed;
     final List<String> warnings = new ArrayList<>();
@@ -88,7 +91,7 @@ final class AndroidPacker {
   }
 
   private AndroidPacker() {}
-    private static boolean nativeLinkEnabled = true; private static boolean methodVmEnabled = true; private static boolean serverVmEnabled; private static byte[] methodProgram; private static String lastBuildHash; private static List<String> methodVmDone = List.of(); private static List<String> nativeWarnings = new ArrayList<>();
+    private static boolean nativeLinkEnabled = true; private static boolean methodVmEnabled = true; private static boolean serverVmEnabled; private static byte[] methodProgram; private static List<String> methodVmDone = List.of(); private static List<String> nativeWarnings = new ArrayList<>();
 
   static Result pack(Options o) throws Exception {
     return pack(o, new Result());
@@ -189,10 +192,12 @@ final class AndroidPacker {
         PackSupport.find(base.entries, "AndroidManifest.xml"));
     if (recoveredApp != null) rewritten.originalApplication = recoveredApp; String appId = o.appId == null || o.appId.isEmpty()
         ? rewritten.packageName : o.appId;
+    String buildHash = buildFingerprint(appId, rewritten.packageName,
+        rewritten.originalApplication, apksList);
     PackSupport.VmBundle state = PackSupport.createVm(
-        appId, rewritten.packageName, rewritten.originalApplication,
+        appId, o.buildId == null ? "" : o.buildId, buildHash, rewritten.packageName, rewritten.originalApplication,
         rewritten.originalLauncher, rewritten.originalAppComponentFactory, signing == null ? "" : signing.certSha256,
-        o.requiredInstaller, o.strict, allVmEntries, rewritten.providers,
+        o.requiredInstaller, o.strict, o.manualActivation, allVmEntries, rewritten.providers,
         vmKeys);
 
     byte[] stubDex = Files.readAllBytes(o.stubDex);
@@ -249,7 +254,8 @@ final class AndroidPacker {
     }
     QpairData.wipe(vmKey, nativeShare, serverShare);
     result.appId = appId;
-    result.buildHash = lastBuildHash;
+    result.buildId = o.buildId == null ? "" : o.buildId;
+    result.buildHash = buildHash;
     result.certSha256 = signing == null ? "" : signing.certSha256;
     if (methodProgram != null && serverVmEnabled) {
       result.programB64 = Base64.getEncoder().encodeToString(methodProgram);
@@ -267,6 +273,29 @@ final class AndroidPacker {
 
   private static boolean isDex(String name) {
     return name.matches("classes[0-9]*\\.dex");
+  }
+
+  private static String buildFingerprint(String appId, String packageName,
+                                         String originalApplication,
+                                         List<ApkInput> inputs) throws Exception {
+    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    updateFingerprintPart(digest, appId.getBytes(StandardCharsets.UTF_8));
+    updateFingerprintPart(digest, packageName.getBytes(StandardCharsets.UTF_8));
+    updateFingerprintPart(digest, originalApplication.getBytes(StandardCharsets.UTF_8));
+    for (ApkInput apk : inputs) {
+      updateFingerprintPart(digest,
+          (apk.nameInBundle == null ? "" : apk.nameInBundle).getBytes(StandardCharsets.UTF_8));
+      for (PackSupport.Entry entry : apk.entries) {
+        updateFingerprintPart(digest, entry.name.getBytes(StandardCharsets.UTF_8));
+        updateFingerprintPart(digest, entry.data);
+      }
+    }
+    return HexFormat.of().formatHex(digest.digest());
+  }
+
+  private static void updateFingerprintPart(MessageDigest digest, byte[] value) {
+    digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(value.length).array());
+    digest.update(value);
   }
 
     // PairIP-style native linkage: every ARM library that can be patched
@@ -531,27 +560,27 @@ final class PackSupport {
     System.arraycopy(value, 0, lib, found, 32);
   }
 
-  static VmBundle createVm(String appId, String packageName,
+  static VmBundle createVm(String appId, String buildId, String buildHash, String packageName,
                                    String originalApplication, String originalLauncher, String originalAppComponentFactory,
                                    String certSha256, String requiredInstaller,
-                                   boolean strict, List<String> vmEntries,
+                                   boolean strict, boolean manualActivation, List<String> vmEntries,
                                    List<String> providers, KeyPair keys) throws Exception {
-    lastBuildHash = QpairData.sha256Hex((packageName + "|" + originalApplication + "|"
-        + String.join(",", vmEntries)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     VmBundle bundle = new VmBundle();
     java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
     try (java.io.DataOutputStream out = new java.io.DataOutputStream(bytes)) {
-      out.writeInt(3);
+      out.writeInt(5);
       out.writeUTF(appId);
+      out.writeUTF(buildId);
       out.writeUTF(packageName);
       out.writeUTF(originalApplication);
       out.writeUTF(originalLauncher);
       out.writeUTF(originalAppComponentFactory);
       out.writeUTF(certSha256);
-      out.writeUTF(lastBuildHash);
+      out.writeUTF(buildHash);
       out.writeUTF(requiredInstaller);
       out.writeBoolean(strict);
       out.writeUTF(serverVmEnabled ? "server" : methodVmEnabled ? "asset" : "none");
+      out.writeBoolean(manualActivation);
       writeStrings(out, vmEntries);
       writeStrings(out, providers);
     }

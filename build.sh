@@ -14,6 +14,19 @@ export QPAIR_ANDROID_LICENSE_ANON_KEY="${QPAIR_ANDROID_LICENSE_ANON_KEY:-${QPAIR
 JAVA_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
 rm -rf build dist
 mkdir -p build/classes build/android-classes build/android/lib
+if [ "${QPAIR_ALLOW_INSECURE_LOCAL:-}" = "1" ] \
+    && [ -z "${QPAIR_ACTIVATION_VERIFY_KEY:-}" ]; then
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+    -out build/qpair-test-signing.pem 2>/dev/null
+  openssl pkcs8 -topk8 -nocrypt -in build/qpair-test-signing.pem \
+    -outform DER | base64 -w0 > build/qpair-test-signing.pk8.b64
+  export QPAIR_ACTIVATION_VERIFY_KEY="$(
+    openssl pkey -in build/qpair-test-signing.pem -pubout -outform DER \
+      | base64 -w0
+  )"
+fi
+python3 tools/gen_release_config.py config/release.properties \
+  build/embedded/io/qpair/packer/release.properties
 
 # ---------- native state (Android origin) ----------
 if [ -n "${QPAIR_ANDROID_LICENSE_URL:-}" ]; then
@@ -41,6 +54,9 @@ echo runtime/src/main/java/io/qpair/core/QpairBlob.java >> build/sources.txt
 javac --release 17 -cp "$APKSIG_JAR:$DEXLIB_CP" -d build/classes @build/sources.txt
 mkdir -p build/jar-classes/META-INF/licenses
 cp -r build/classes/. build/jar-classes/
+mkdir -p build/jar-classes/io/qpair/packer
+cp build/embedded/io/qpair/packer/release.properties \
+  build/jar-classes/io/qpair/packer/release.properties
 (cd build/jar-classes && jar xf ../../$APKSIG_JAR && jar xf ../deps/dexlib2-2.5.2.jar && jar xf ../deps/guava-31.1-jre.jar && jar xf ../deps/jsr305-3.0.2.jar && jar xf ../deps/antlr-runtime-3.5.2.jar)
 rm -rf build/jar-classes/META-INF/MANIFEST.MF
 mv build/jar-classes/LICENSE build/jar-classes/META-INF/licenses/apksig-LICENSE 2>/dev/null || true
@@ -50,7 +66,13 @@ jar cfm dist/qpair.jar build/manifest.mf -C build/jar-classes .
 echo '[ok] dist/qpair.jar (Android packer)'
 javac --release 17 -cp build/classes -d build/classes tools/tests/QpairBlobTest.java
 java -cp build/classes QpairBlobTest
+javac --release 17 -cp build/classes -d build/classes \
+  runtime/src/main/java/io/qpair/core/QpairLicenseEnvelope.java \
+  tools/tests/QpairLicenseEnvelopeTest.java
+java -cp build/classes QpairLicenseEnvelopeTest
 python3 tools/test_verify_artifact.py
+javac --release 17 -d build/classes tools/QpairTestEnvelope.java
+python3 tools/test_zero_setup.py
 
 # ---------- Android ----------
 SDK=""
@@ -154,7 +176,9 @@ fi
 
 # Pack the sample APK; capture license/share for the emulator VM test.
   rm -rf build/f-test && mkdir -p build/f-test
-  QPAIR_MOCK_REG_TOKEN=qpair-ci-registration-token QPAIR_MOCK_PORT=8765 \
+  QPAIR_MOCK_REG_TOKEN=qpair-ci-registration-token \
+    QPAIR_MOCK_ACTIVATION_SIGNING_KEY="$(cat build/qpair-test-signing.pk8.b64)" \
+    QPAIR_MOCK_PORT=8765 \
     python3 tools/mock_license.py > build/mock-build.log 2>&1 &
   MOCK_PID=$!
   trap 'kill "$MOCK_PID" 2>/dev/null || true' EXIT
@@ -163,8 +187,7 @@ fi
     sleep 0.3
   done
   curl -fsS http://127.0.0.1:8765/health >/dev/null
-  export QPAIR_PACKER_TOKEN=qpair-ci-registration-token
-  export QPAIR_PACKER_ENDPOINT=http://127.0.0.1:8765/rest/v1/rpc/qpair_register_pack
+  unset QPAIR_PACKER_TOKEN QPAIR_PACKER_ENDPOINT
 cp dist/qpair.jar build/sample.apk build/f-test/
 (cd build/f-test && env -u ANDROID_HOME -u ANDROID_SDK_ROOT QPAIR_KS_PASS=qpair-ci-test java -jar qpair.jar -f sample.apk) | tee build/sample-pack.log
 test -f build/f-test/sample-qpair.apk
@@ -172,7 +195,7 @@ cp build/f-test/sample-qpair.apk dist/sample-qpair-protected.apk
 cp build/f-test/qpair.jks dist/qpair-test.jks
   {
     echo "QPAIR_MOCK_APP_ID=io.qpair.sample"
-echo "QPAIR_MOCK_LICENSE=$(sed -n 's/^LICENSE_KEY=//p' build/sample-pack.log)"
+echo "QPAIR_MOCK_BUILD_ID=$(sed -n 's/^Build registration complete: //p' build/sample-pack.log)"
 } > build/sample-pack.env
   "$BUILD_TOOLS/apksigner" verify --verbose dist/sample-qpair-protected.apk
 # APK -> APKS conversion (base.apk + toc.pb) and native-link checks
@@ -210,7 +233,7 @@ PY
   cp build/f-test-kill/sample_kill-qpair.apk dist/sample-kill-qpair-protected.apk
   grep -qE "signature-killer:.*(stored original Application io.qpair.sample.SampleApplication|only Application subclass is io.qpair.sample.SampleApplication)" build/sample-kill-pack.log
   grep -q "signature-killer: removed" build/sample-kill-pack.log
-  { echo "QPAIR_MOCK_APP_ID=io.qpair.sample"; echo "QPAIR_MOCK_LICENSE=$(sed -n s/^LICENSE_KEY=//p build/sample-kill-pack.log)"; } > dist/sample-kill-pack.env
+  { echo "QPAIR_MOCK_APP_ID=io.qpair.sample"; echo "QPAIR_MOCK_BUILD_ID=$(sed -n 's/^Build registration complete: //p' build/sample-kill-pack.log)"; } > dist/sample-kill-pack.env
   python3 - <<'PY'
 import sys, zipfile
 sys.path.insert(0, "tools")

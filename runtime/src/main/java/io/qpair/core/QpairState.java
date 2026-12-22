@@ -16,6 +16,7 @@ import java.util.List;
 public final class QpairState {
   public final int version;
   public final String appId;
+  public final String buildId;
   public final String packageName;
   public final String originalApplication;
   public final String originalLauncher;
@@ -24,6 +25,7 @@ public final class QpairState {
   public final String buildHash;
   public final String requiredInstaller;
   public final boolean strict;
+  public final boolean manualActivation;
   public final String methodVmMode;
   public final List<String> vmEntries;
   public final List<String> providerSpecs; // "authority|className"
@@ -31,6 +33,7 @@ public final class QpairState {
   private QpairState(DataInputStream in) throws Exception {
     version = in.readInt();
     appId = in.readUTF();
+    buildId = version >= 4 ? in.readUTF() : "";
     packageName = in.readUTF();
     originalApplication = in.readUTF();
     originalLauncher = in.readUTF();
@@ -40,6 +43,7 @@ public final class QpairState {
     requiredInstaller = in.readUTF().trim();
     strict = in.readBoolean();
     methodVmMode = in.readUTF();
+    manualActivation = version >= 5 && in.readBoolean();
     vmEntries = readList(in);
     providerSpecs = readList(in);
     if (in.available() != 0) throw new IllegalStateException("qpair state has trailing data");
@@ -79,8 +83,11 @@ public final class QpairState {
     try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(stateBytes))) {
       state = new QpairState(in);
     }
-    if (state.version != 3) {
+    if (state.version != 3 && state.version != 4 && state.version != 5) {
       throw new IllegalStateException("unsupported qpair state version " + state.version);
+    }
+    if (state.version >= 4 && state.buildId.isEmpty()) {
+      throw new IllegalStateException("qpair state missing build registration id");
     }
     if (state.vmEntries.isEmpty()) {
       throw new IllegalStateException("qpair state has no vm");

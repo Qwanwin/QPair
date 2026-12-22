@@ -116,7 +116,10 @@ public class Qpair extends Application {
 
     String license = VMStore.license(base);
     if (license == null) {
-      throw new IllegalStateException("LICENSE: activation required");
+      if (state.manualActivation || state.buildId.isEmpty()) {
+        throw new IllegalStateException("LICENSE: activation required");
+      }
+      license = activateLicense(base);
     }
     byte[] key = resolveKey(base, license);
     try {
@@ -138,8 +141,58 @@ public class Qpair extends Application {
     }
   }
 
+  private String activateLicense(Context base) throws Exception {
+    AtomicReference<String> result = new AtomicReference<>();
+    AtomicReference<Throwable> error = new AtomicReference<>();
+    Thread worker = new Thread(() -> {
+      try {
+        result.set(QpairActivation.activate(base, state, actualCertSha256));
+      } catch (Throwable t) {
+        error.set(t);
+      }
+    }, "qpair-activation");
+    worker.start();
+    worker.join(25000);
+    if (result.get() != null) return result.get();
+    Throwable failure = error.get();
+    if (failure != null) throw new IllegalStateException(failure.getMessage(), failure);
+    throw new IllegalStateException("NETWORK: activation timed out");
+  }
+
   /** Network fetch off the main thread, with a short offline grace cache. */
   private byte[] resolveKey(Context base, String license) throws Exception {
+    try {
+      return fetchKey(base, license);
+    } catch (Exception failure) {
+      String message = String.valueOf(failure.getMessage());
+      if (message.startsWith("LICENSE:") && VMStore.automaticLicense(base)
+          && !state.buildId.isEmpty()) {
+        try {
+          return fetchKey(base, activateLicense(base));
+        } catch (Exception renewalFailure) {
+          if (String.valueOf(renewalFailure.getMessage()).startsWith("NETWORK:")
+              && !state.strict) {
+            byte[] cached = VMStore.cachedKey(base);
+            if (cached != null) {
+              Log.w(TAG, "offline: using cached vm key (grace period)");
+              return cached;
+            }
+          }
+          throw renewalFailure;
+        }
+      }
+      if (message.startsWith("NETWORK:") && !state.strict) {
+        byte[] cached = VMStore.cachedKey(base);
+        if (cached != null) {
+          Log.w(TAG, "offline: using cached vm key (grace period)");
+          return cached;
+        }
+      }
+      throw failure;
+    }
+  }
+
+  private byte[] fetchKey(Context base, String license) throws Exception {
     String deviceId = deviceId(base);
     AtomicReference<byte[]> result = new AtomicReference<>();
     AtomicReference<Throwable> error = new AtomicReference<>();
@@ -158,14 +211,7 @@ public class Qpair extends Application {
     }
     String message = error.get() == null ? "NETWORK: key fetch timed out"
         : String.valueOf(error.get().getMessage());
-    if (message.startsWith("NETWORK:") && !state.strict) {
-      byte[] cached = VMStore.cachedKey(base);
-      if (cached != null) {
-        Log.w(TAG, "offline: using cached vm key (grace period)");
-        return cached;
-      }
-    }
-    throw new IllegalStateException(message);
+    throw new IllegalStateException(message, error.get());
   }
 
   private void loadMethodProgram(byte[] key,
@@ -472,10 +518,54 @@ final class VMStore {
     try {
       String stored = Base64.encodeToString(
           encrypt(license.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
-      prefs(context).edit().putString("license", stored).commit();
+      if (!prefs(context).edit().putString("license", stored)
+          .putBoolean("automatic_license", false).commit()) {
+        throw new IllegalStateException("could not save activation token");
+      }
     } catch (Exception e) {
       throw new IllegalStateException("could not store license", e);
     }
+  }
+
+  static void saveAutomaticLicense(Context context, String license) {
+    saveLicense(context, license);
+    if (!prefs(context).edit().putBoolean("automatic_license", true).commit()) {
+      throw new IllegalStateException("could not save activation state");
+    }
+  }
+
+  static boolean automaticLicense(Context context) {
+    return prefs(context).getBoolean("automatic_license", false);
+  }
+
+  static java.security.KeyPair deviceKeyPair(Context context) throws Exception {
+    SharedPreferences prefs = prefs(context);
+    String publicValue = prefs.getString("device_public", null);
+    String privateValue = prefs.getString("device_private", null);
+    if (publicValue != null && privateValue != null) {
+      byte[] privateBytes = decrypt(Base64.decode(privateValue, Base64.NO_WRAP));
+      try {
+        java.security.PublicKey publicKey = java.security.KeyFactory.getInstance("EC")
+            .generatePublic(new java.security.spec.X509EncodedKeySpec(
+                Base64.decode(publicValue, Base64.NO_WRAP)));
+        java.security.PrivateKey privateKey = java.security.KeyFactory.getInstance("EC")
+            .generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(privateBytes));
+        return new java.security.KeyPair(publicKey, privateKey);
+      } finally {
+        QpairData.wipe(privateBytes);
+      }
+    }
+    java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("EC");
+    generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+    java.security.KeyPair pair = generator.generateKeyPair();
+    String encryptedPrivate = Base64.encodeToString(encrypt(pair.getPrivate().getEncoded()),
+        Base64.NO_WRAP);
+    String publicKey = Base64.encodeToString(pair.getPublic().getEncoded(), Base64.NO_WRAP);
+    if (!prefs.edit().putString("device_public", publicKey)
+        .putString("device_private", encryptedPrivate).commit()) {
+      throw new IllegalStateException("could not save device activation key");
+    }
+    return pair;
   }
 
   static void cacheKey(Context context, byte[] key) {

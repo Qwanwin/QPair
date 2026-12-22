@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Bake the License link into the native library.
+"""Bake public Supabase configuration into the native library.
 
-Reads QPAIR_LICENSE_URL + QPAIR_LICENSE_ANON_KEY from the build
-environment (GitHub Actions secrets in CI) and writes
+Reads build environment overrides or config/release.properties and writes
 build/generated/qpair_config.h with LCG-keystream-encoded byte arrays.
-The generated header is gitignored and the plaintext URL/key must never
-appear in the repo, in logs, or in any Java/Android artifact.
+The generated header is gitignored and the plaintext configuration is not
+stored in Java bytecode or emitted in build logs. These values are public,
+not secrets; the service-role and signing private keys must never be embedded.
 
 With neither variable set, an empty (unconfigured) header is written so
 plain builds still compile; the runtime then fails closed with a CONFIG
@@ -18,6 +18,7 @@ QPAIR_ALLOW_INSECURE_LOCAL=1 - that exists only for VM/emulator tests.
 Usage: gen_native_config.py <output-header>
 """
 import os
+import pathlib
 import secrets
 import sys
 from urllib.parse import urlparse
@@ -46,12 +47,31 @@ def array(name: str, data: bytes, seed: int) -> str:
     )
 
 
+def first_nonblank(*values: str) -> str:
+    return next((value.strip() for value in values if value and value.strip()), "")
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: gen_native_config.py <output-header>", file=sys.stderr)
         return 2
-    url = os.environ.get("QPAIR_LICENSE_URL", "").strip().rstrip("/")
-    k2 = os.environ.get("QPAIR_LICENSE_ANON_KEY", "").strip()
+    defaults = {}
+    for raw in (pathlib.Path(__file__).resolve().parents[1]
+                / "config" / "release.properties").read_text(
+                    encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            defaults[key.strip()] = value.strip()
+    url = first_nonblank(os.environ.get("QPAIR_LICENSE_URL", ""),
+                         os.environ.get("QPAIR_SUPABASE_URL", ""),
+                         defaults.get("supabase_url", "")).rstrip("/")
+    k2 = first_nonblank(os.environ.get("QPAIR_LICENSE_ANON_KEY", ""),
+                        os.environ.get("QPAIR_SUPABASE_PUBLISHABLE_KEY", ""),
+                        os.environ.get("QPAIR_SUPABASE_ANON_KEY", ""),
+                        defaults.get("publishable_key", ""))
+    verify_key = first_nonblank(os.environ.get("QPAIR_ACTIVATION_VERIFY_KEY", ""),
+                                defaults.get("activation_verify_key", ""))
     if bool(url) != bool(k2):
         print("QPAIR_LICENSE_URL and QPAIR_LICENSE_ANON_KEY must be set together",
               file=sys.stderr)
@@ -82,12 +102,14 @@ def main() -> int:
         f"static const unsigned int QPAIR_XOR_SEED = {seed}u;\n"
         + array("QPAIR_U2_ENC", url.encode(), seed)
         + array("QPAIR_K2_ENC", k2.encode(), seed)
+        + array("QPAIR_VERIFY_ENC", verify_key.encode(), seed)
         + array("QPAIR_P2_ENC", RPC_PATH.encode() if url else b"", seed)
     )
     # Native code refers to QPAIR_U2_LEN etc.; the array() helper emits
     # <NAME>_LEN, so alias the shorter names it uses.
     header = header.replace("QPAIR_U2_ENC_LEN", "QPAIR_U2_LEN")
     header = header.replace("QPAIR_K2_ENC_LEN", "QPAIR_K2_LEN")
+    header = header.replace("QPAIR_VERIFY_ENC_LEN", "QPAIR_VERIFY_LEN")
     header = header.replace("QPAIR_P2_ENC_LEN", "QPAIR_P2_LEN")
     out_path = sys.argv[1]
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)

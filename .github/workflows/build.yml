@@ -55,12 +55,15 @@ jobs:
           ! unzip -l dist/sample-qpair-protected.apk | grep -qE 'lib/(x86|x86_64)/'
       - name: Upload artifacts
         uses: actions/upload-artifact@v5
+        # This test-only mock signer is not included in qpair.jar or APKs.
         with:
           name: qpair-test-inputs
           path: |
             dist/qpair.jar
             build/sample.apk
             build/sample_kill.apk
+            build/qpair-test-signing.pk8.b64
+            build/classes/QpairTestEnvelope.class
             dist/fake-libqpair.so
           if-no-files-found: error
 
@@ -101,6 +104,7 @@ jobs:
     env:
       QPAIR_SUPABASE_URL: ${{ secrets.QPAIR_SUPABASE_URL }}
       QPAIR_SUPABASE_ANON_KEY: ${{ secrets.QPAIR_SUPABASE_ANON_KEY }}
+      QPAIR_ACTIVATION_VERIFY_KEY: ${{ vars.QPAIR_ACTIVATION_VERIFY_KEY }}
       QPAIR_REQUIRE_ANDROID: "1"
       QPAIR_COMPILE_ONLY: "1"
     steps:

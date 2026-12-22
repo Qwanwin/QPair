@@ -51,6 +51,14 @@ public final class QpairRunner {
     return e == null ? "unknown native error" : e;
   }
 
+  static String[] releaseConfig() {
+    ensureLoaded();
+    String config = vmReleaseConfig();
+    if (config == null) return new String[] {"", "", ""};
+    String[] values = config.split("\n", -1);
+    return values.length == 3 ? values : new String[] {"", "", ""};
+  }
+
   /**
    * True when {@code pubKeyBytes} hashes to the value the packer patched
    * into this library. Unpatched development builds accept any key.
@@ -86,6 +94,7 @@ public final class QpairRunner {
   private static native byte[] vmFetch(String appId, String license, String deviceId,
       String platform, String sig, String build);
   private static native String vmLastError();
+  private static native String vmReleaseConfig();
   private static native boolean vmVerifyKey(byte[] pubKeyBytes);
   private static native QpairBootstrapResult vmBootstrap(byte[] blob);
   private static native String vmNativeToken(String packageName, String certSha256,

@@ -449,6 +449,16 @@ Java_io_qpair_core_QpairRunner_vmLastError(JNIEnv* env, jclass) {
   return env->NewStringUTF(g_error.c_str());
 }
 
+JNIEXPORT jstring JNICALL
+Java_io_qpair_core_QpairRunner_vmReleaseConfig(JNIEnv* env, jclass) {
+  std::string config = decodeVm(QPAIR_U2_ENC, QPAIR_U2_LEN) + "\n"
+      + decodeVm(QPAIR_K2_ENC, QPAIR_K2_LEN) + "\n"
+      + decodeVm(QPAIR_VERIFY_ENC, QPAIR_VERIFY_LEN);
+  jstring result = env->NewStringUTF(config.c_str());
+  secureZero(config);
+  return result;
+}
+
 JNIEXPORT jboolean JNICALL
 Java_io_qpair_core_QpairRunner_vmVerifyKey(JNIEnv* env, jclass,
                                                          jbyteArray pubKey) {

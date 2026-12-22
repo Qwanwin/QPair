@@ -122,12 +122,6 @@ begin
      or length(p_license_key) > 512 then
     raise exception 'invalid license' using errcode = '28000';
 
-  if (v_license.expected_sig_hash is not null
-      and lower(v_license.expected_sig_hash) <> p_sig_hash)
-     or (v_license.expected_build_hash is not null
-      and lower(v_license.expected_build_hash) <> p_build_hash) then
-    raise exception 'invalid license' using errcode='28000';
-end if;
   p_device_id := coalesce(p_device_id, '');
   p_platform := left(coalesce(p_platform, ''), 64);
   p_sig_hash := lower(left(coalesce(p_sig_hash,''),64));
@@ -161,6 +155,15 @@ end if;
 
   if not found or v_license.revoked
      or (v_license.expires_at is not null and v_license.expires_at <= now()) then
+    insert into public.qpair_attempts (app_id, license_key_hash, success)
+    values (p_app_id, v_hash, false);
+    raise exception 'invalid license' using errcode = '28000';
+  end if;
+
+  if (v_license.expected_sig_hash is not null
+      and lower(v_license.expected_sig_hash) <> p_sig_hash)
+     or (v_license.expected_build_hash is not null
+      and lower(v_license.expected_build_hash) <> p_build_hash) then
     insert into public.qpair_attempts (app_id, license_key_hash, success)
     values (p_app_id, v_hash, false);
     raise exception 'invalid license' using errcode = '28000';

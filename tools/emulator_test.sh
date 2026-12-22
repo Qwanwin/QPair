@@ -12,8 +12,10 @@ test -f build/sample.apk
 test -f build/sample_kill.apk
 
 mkdir -p build dist
-QPAIR_MOCK_REG_TOKEN=emulator-test-registration-token QPAIR_MOCK_PORT=8765 \
-  QPAIR_MOCK_HOST=0.0.0.0 python3 tools/mock_license.py > build/mock-emulator.log 2>&1 &
+QPAIR_MOCK_REG_TOKEN=emulator-test-registration-token \
+  QPAIR_MOCK_ACTIVATION_SIGNING_KEY="$(cat build/qpair-test-signing.pk8.b64)" \
+  QPAIR_MOCK_PORT=8765 QPAIR_MOCK_HOST=0.0.0.0 \
+  python3 tools/mock_license.py > build/mock-emulator.log 2>&1 &
 MOCK_PID=$!
 trap 'kill $MOCK_PID 2>/dev/null || true' EXIT
 for _ in $(seq 1 30); do
@@ -21,23 +23,22 @@ for _ in $(seq 1 30); do
   sleep 0.3
 done
 curl -fsS http://127.0.0.1:8765/health
-export QPAIR_PACKER_TOKEN=emulator-test-registration-token
-export QPAIR_PACKER_ENDPOINT=http://127.0.0.1:8765/rest/v1/rpc/qpair_register_pack
+unset QPAIR_PACKER_TOKEN QPAIR_PACKER_ENDPOINT
 export QPAIR_KS_PASS=qpair-ci-test
 
 echo "== pack and auto-register emulator sample =="
 java -jar dist/qpair.jar -f build/sample.apk -o dist/sample-qpair-protected.apk \
   --debug-sign | tee build/emulator-sample-pack.log
 QPAIR_MOCK_APP_ID=io.qpair.sample
-QPAIR_MOCK_LICENSE=$(sed -n 's/^LICENSE_KEY=//p' build/emulator-sample-pack.log)
-test -n "$QPAIR_MOCK_LICENSE"
+QPAIR_MOCK_BUILD_ID=$(sed -n 's/^Build registration complete: //p' build/emulator-sample-pack.log)
+test -n "$QPAIR_MOCK_BUILD_ID"
 
 echo "== pack and auto-register signature-killer sample =="
 java -jar dist/qpair.jar -f build/sample_kill.apk \
   -o dist/sample-kill-qpair-protected.apk --debug-sign \
   | tee build/emulator-kill-pack.log
-QPAIR_KILL_LICENSE=$(sed -n 's/^LICENSE_KEY=//p' build/emulator-kill-pack.log)
-test -n "$QPAIR_KILL_LICENSE"
+QPAIR_KILL_BUILD_ID=$(sed -n 's/^Build registration complete: //p' build/emulator-kill-pack.log)
+test -n "$QPAIR_KILL_BUILD_ID"
 
 dump_ui() {
   adb shell uiautomator dump /sdcard/qpair-ui.xml >/dev/null 2>&1 || true
@@ -72,37 +73,18 @@ adb install -r dist/sample-qpair-protected.apk
 adb shell pm clear "$PKG" >/dev/null
 adb logcat -c
 
-echo "== first launch must show the license gate, not the app =="
+echo "== first launch auto-activates without a license prompt =="
 adb shell am start -n "$PKG/io.qpair.core.QpairActivity"
-sleep 12
-if dump_ui | grep -q 'QPAIR_SAMPLE_OK'; then
-  echo "FAIL: original app ran before activation" >&2; exit 1
-fi
-ui_contains 'License required' 25 \
-  || { echo "FAIL: license activity not shown" >&2; dump_ui >&2; adb logcat -d | grep -E 'QPAIR|QPair|AndroidRuntime|FATAL' | tail -80 >&2 || true; exit 1; }
-echo "license gate OK"
-
-echo "== wrong license must not activate =="
-adb logcat -c
-adb shell am start -n "$PKG/io.qpair.core.QpairActivity" \
-  --es qpair_license QPAIR-wrong-license-for-test
-sleep 6
-if adb logcat -d | grep -q 'QPAIR_SAMPLE_OK'; then
-  echo "FAIL: wrong license activated the app" >&2; exit 1
-fi
-echo "wrong license rejected OK"
-
-echo "== correct license activates (debuggable sample test hook) =="
-adb shell pm clear "$PKG" >/dev/null
-adb logcat -c
-adb shell am start -n "$PKG/io.qpair.core.QpairActivity" \
-  --es qpair_license "$QPAIR_MOCK_LICENSE"
 wait_for_log 'QPAIR_SAMPLE_APP_OK'
 wait_for_log 'QPAIR_SAMPLE_PROVIDER_OK'
 wait_for_log 'QPAIR_SAMPLE_OK'
 sleep 2
 dump_ui | grep -q 'QPAIR_SAMPLE_OK' \
-  || { echo "FAIL: sample UI not visible after activation" >&2; dump_ui >&2; adb logcat -d | grep -E 'QPAIR|QPair|AndroidRuntime|FATAL' | tail -80 >&2 || true; exit 1; }
+  || { echo "FAIL: sample UI not visible after automatic activation" >&2; dump_ui >&2; adb logcat -d | grep -E 'QPAIR|QPair|AndroidRuntime|FATAL' | tail -80 >&2 || true; exit 1; }
+if dump_ui | grep -qE 'License key|License required'; then
+  echo "FAIL: default flow exposed a license-entry UI" >&2; exit 1
+fi
+echo "automatic activation OK"
 echo "native-link: sample library must report ExecuteProgram=0"
 adb logcat -d | grep -E "QPairSample.*ExecuteProgram=0" || { echo "FAIL: no QPairSample ExecuteProgram=0 log"; adb logcat -d | tail -n 80; exit 1; }
 adb logcat -d | grep method-vm || true
@@ -110,15 +92,44 @@ adb logcat -d | grep -q "method-vm vmSample=114" || { echo "FAIL: method VM samp
 curl -fsS http://127.0.0.1:8765/health
 echo
 
-echo "== relaunch uses stored license =="
+echo "== relaunch uses stored automatic activation =="
 adb shell am force-stop "$PKG"
 adb logcat -c
 adb shell am start -n "$PKG/io.qpair.core.QpairActivity"
 wait_for_log 'QPAIR_SAMPLE_OK'
 
-echo "anti signature-kill: server rejects wrong sig hash"
-code=$(curl -s -o /dev/null -w %{http_code} -X POST http://127.0.0.1:8765/rest/v1/rpc/qpair_get_key_v3 -H "Content-Type: application/json" -d "{\"p_app_id\":\"$QPAIR_MOCK_APP_ID\",\"p_license_key\":\"$QPAIR_MOCK_LICENSE\",\"p_sig_hash\":\"deadbeef\"}")
-[ "$code" = 401 ] || { echo "FAIL: server accepted wrong sig hash ($code)"; exit 1; }
+echo "== failed activation offers retry, not a license-entry form =="
+curl -fsS "http://127.0.0.1:8765/test/activation?enabled=0" >/dev/null
+adb shell pm clear "$PKG" >/dev/null
+adb logcat -c
+adb shell am start -n "$PKG/io.qpair.core.QpairActivity"
+ui_contains 'App activation' 25 \
+  || { echo "FAIL: activation failure screen missing"; dump_ui >&2; exit 1; }
+if dump_ui | grep -q 'License key'; then
+  echo "FAIL: default automatic build exposed license input" >&2; exit 1
+fi
+adb shell am start -n "$PKG/io.qpair.core.QpairActivity" \
+  --es qpair_license QPAIR-wrong-license-for-test
+sleep 6
+if adb logcat -d | grep -q 'QPAIR_SAMPLE_OK'; then
+  echo "FAIL: wrong debug license activated the app" >&2; exit 1
+fi
+curl -fsS "http://127.0.0.1:8765/test/activation?enabled=1" >/dev/null
+adb shell pm clear "$PKG" >/dev/null
+adb logcat -c
+adb shell am start -n "$PKG/io.qpair.core.QpairActivity"
+wait_for_log 'QPAIR_SAMPLE_OK'
+
+echo "anti signature-kill: activation rejects a mismatched cert/build"
+nonce=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')
+now=$(date +%s)
+zeros=$(printf '%064d' 0)
+code=$(curl -s -o /dev/null -w '%{http_code}' \
+  -X POST http://127.0.0.1:8765/functions/v1/activate-license \
+  -H 'Content-Type: application/json' \
+  -H 'apikey: qpair-test-anon-key-not-a-secret' \
+  -d "{\"buildId\":\"$QPAIR_MOCK_BUILD_ID\",\"appId\":\"$QPAIR_MOCK_APP_ID\",\"packageName\":\"$PKG\",\"certSha256\":\"$zeros\",\"buildHash\":\"$zeros\",\"deviceId\":\"$zeros\",\"devicePublicKey\":\"AA==\",\"nonce\":\"$nonce\",\"timestamp\":$now}")
+[ "$code" = 403 ] || { echo "FAIL: server accepted mismatched cert/build ($code)"; exit 1; }
 echo "anti signature-kill: re-signed protected APK must fail closed"
 APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
 [ -n "$APKSIGNER" ] || APKSIGNER=$(command -v apksigner || true)
@@ -128,7 +139,7 @@ keytool -genkeypair -keystore /tmp/attacker.keystore -alias attacker -keyalg RSA
 adb uninstall io.qpair.sample >/dev/null 2>&1 || true
 adb install /tmp/sample-resigned.apk
 adb logcat -c
-adb shell am start -n io.qpair.sample/io.qpair.core.QpairActivity --es qpair_license "$QPAIR_MOCK_LICENSE" || true
+adb shell am start -n io.qpair.sample/io.qpair.core.QpairActivity || true
 sleep 8
 if dump_ui | grep -q QPAIR_SAMPLE_OK; then echo "FAIL: re-signed APK opened sample"; exit 1; fi
 adb logcat -d | grep -E "INTEGRITY|signing certificate mismatch" || { echo "FAIL: no integrity failure for re-signed APK"; adb logcat -d | tail -n 80; exit 1; }
@@ -141,7 +152,7 @@ ZIPALIGN=$(ls $ANDROID_HOME/build-tools/*/zipalign 2>/dev/null | sort -V | tail 
 adb uninstall io.qpair.sample >/dev/null 2>&1 || true
 adb install /tmp/sample-fake-lib-signed.apk
 adb logcat -c
-adb shell am start -n io.qpair.sample/io.qpair.core.QpairActivity --es qpair_license "$QPAIR_MOCK_LICENSE" || true
+adb shell am start -n io.qpair.sample/io.qpair.core.QpairActivity || true
 sleep 8
 if dump_ui | grep -q QPAIR_SAMPLE_OK; then echo "FAIL: fake libqpair.so opened sample"; exit 1; fi
 echo "fake libqpair.so fail-closed OK"
@@ -149,7 +160,7 @@ echo "sample_kill: signature-killer APK protected by QPair must run with restore
 adb uninstall io.qpair.sample >/dev/null 2>&1 || true
 adb install dist/sample-kill-qpair-protected.apk
 adb logcat -c
-adb shell am start -n io.qpair.sample/io.qpair.core.QpairActivity --es qpair_license "$QPAIR_KILL_LICENSE" || true
+adb shell am start -n io.qpair.sample/io.qpair.core.QpairActivity || true
 sleep 10
 adb logcat -d | grep method-vm || true
 if ! dump_ui | grep -q QPAIR_SAMPLE_OK; then echo "FAIL: sample_kill protected APK did not open"; adb logcat -d | tail -n 80; exit 1; fi
