@@ -85,7 +85,7 @@ final class QpairActivation {
           || !nonce.equals(envelope.optString("nonce", ""))) {
         throw new IllegalStateException("LICENSE: activation response was invalid");
       }
-      Qpair.saveAutomaticLicense(context, state, license);
+      Qpair.saveAutomaticLicense(context, license);
       return license;
     } finally {
       Arrays.fill(payload, (byte) 0);
