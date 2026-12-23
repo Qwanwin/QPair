@@ -27,6 +27,11 @@ jobs:
       QPAIR_REQUIRE_ANDROID: "1"
     steps:
       - uses: actions/checkout@v5
+      - name: Cache static native deps (curl+mbedTLS)
+        uses: actions/cache@v4
+        with:
+          path: .cache/qpair-native-deps
+          key: native-deps-${{ hashFiles('tools/build_native_deps.sh') }}
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
@@ -53,6 +58,12 @@ jobs:
           unzip -l dist/sample-qpair-protected.apk | grep -q 'lib/arm64-v8a/libqpair.so'
           unzip -l dist/sample-qpair-protected.apk | grep -q 'lib/armeabi-v7a/libqpair.so'
           ! unzip -l dist/sample-qpair-protected.apk | grep -qE 'lib/(x86|x86_64)/'
+          ls -lh build/android/lib/*/libqpair.so
+          echo '### libqpair.so sizes (static curl+mbedTLS)' >> "$GITHUB_STEP_SUMMARY"
+          ls -lh build/android/lib/*/libqpair.so >> "$GITHUB_STEP_SUMMARY"
+          for so in build/android/lib/*/libqpair.so; do echo "== $so"; if strings "$so" | grep -qE 'supabase|10\.0\.2\.2'; then echo 'FAIL endpoint string in .so'; exit 1; fi; done
+          unzip -l dist/qpair.jar | grep -q 'META-INF/licenses/curl-COPYING'
+          unzip -l dist/qpair.jar | grep -q 'META-INF/licenses/mbedtls-LICENSE'
       - name: Upload artifacts
         uses: actions/upload-artifact@v5
         # This test-only mock signer is not included in qpair.jar or APKs.
@@ -76,6 +87,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - name: Cache static native deps (curl+mbedTLS)
+        uses: actions/cache@v4
+        with:
+          path: .cache/qpair-native-deps
+          key: native-deps-${{ hashFiles('tools/build_native_deps.sh') }}
       - name: Download packed sample
         uses: actions/download-artifact@v5
         with:
@@ -109,6 +125,11 @@ jobs:
       QPAIR_COMPILE_ONLY: "1"
     steps:
       - uses: actions/checkout@v5
+      - name: Cache static native deps (curl+mbedTLS)
+        uses: actions/cache@v4
+        with:
+          path: .cache/qpair-native-deps
+          key: native-deps-${{ hashFiles('tools/build_native_deps.sh') }}
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
