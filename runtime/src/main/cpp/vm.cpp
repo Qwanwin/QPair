@@ -32,6 +32,7 @@
 #include <vector>
 #include <cstring>
 #include <dlfcn.h>
+#include "curl_transport.h"
 
 #include "vm_header.h"  // generated, gitignored - see tools/gen_vm_header.py
 
@@ -278,7 +279,7 @@ std::string fromJString(JNIEnv* env, jstring s) {
 
 struct HttpResult { long status = 0; std::string body; bool transportOk = false; };
 
-HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& k2,
+HttpResult httpPostJavaFallback(JNIEnv* env, const std::string& url, const std::string& k2,
                     const std::string& json) {
   HttpResult result;
   jclass cls = env->FindClass("io/qpair/core/QpairClient");
@@ -305,6 +306,34 @@ HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& k2,
   result.transportOk = result.status > 0;
   secureZero(resp);
   return result;
+}
+
+// Primary transport: static libcurl in native code (URL never reaches Java).
+// Fallback matrix (docs/native-curl.md): Java fallback ONLY when curl could
+// not start (InitFailed/CaUnavailable, request not sent) and no SPKI pin is
+// configured. TLS/pin/network/too-large failures fail closed, never retry
+// via Java (avoids pin bypass and duplicate POSTs).
+HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& k2, const std::string& body) {
+#ifdef QPAIR_TEST_ENDPOINT
+  const bool allowHttpLoopback = true;
+#else
+  const bool allowHttpLoopback = false;
+#endif
+  auto r = qpair::transport::postJson(url, k2, body, allowHttpLoopback);
+  using S = qpair::transport::Status;
+  if (r.status == S::Ok) {
+#ifdef QPAIR_TEST_ENDPOINT
+    std::fprintf(stderr, "QPAIR_TRANSPORT=curl\n");
+#endif
+    return {(int)r.httpCode, r.body, true};
+  }
+  if ((r.status == S::InitFailed || r.status == S::CaUnavailable) && !qpair::transport::pinConfigured()) {
+#ifdef QPAIR_TEST_ENDPOINT
+    std::fprintf(stderr, "QPAIR_TRANSPORT=java-fallback\n");
+#endif
+    return httpPostJavaFallback(env, url, k2, body);
+  }
+  return {0, "", false};
 }
 
 int tracerPid() {
