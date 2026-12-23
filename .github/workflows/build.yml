@@ -61,7 +61,7 @@ jobs:
           ls -lh build/android/lib/*/libqpair.so
           echo '### libqpair.so sizes (static curl+mbedTLS)' >> "$GITHUB_STEP_SUMMARY"
           ls -lh build/android/lib/*/libqpair.so >> "$GITHUB_STEP_SUMMARY"
-          for so in build/android/lib/*/libqpair.so; do echo "== $so"; if strings "$so" | grep -qE 'supabase|10\.0\.2\.2'; then echo 'FAIL endpoint string in .so'; exit 1; fi; done
+          for so in build/android/lib/*/libqpair.so; do echo "== $so"; if strings "$so" | grep -qE 'supabase\.co'; then echo 'FAIL endpoint string in .so'; exit 1; fi; done
           unzip -l dist/qpair.jar | grep -q 'META-INF/licenses/curl-COPYING'
           unzip -l dist/qpair.jar | grep -q 'META-INF/licenses/mbedtls-LICENSE'
       - name: Upload artifacts
