@@ -29,7 +29,7 @@ bool startsWith(const std::string& s, const char* prefix) {
 bool isLoopbackHttp(const std::string& url) {
   return startsWith(url, "http://127.0.0.1") ||
          startsWith(url, "http://localhost") ||
-         startsWith(url, "http://[::1]");
+         startsWith(url, "http://[::1]") || startsWith(url, "http://10.0.2.2");  // emulator host, test builds only
 }
 
 // CA trust comes from the Android system store, read natively at runtime:
