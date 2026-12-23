@@ -19,9 +19,8 @@
 //    name + pinned signing certificate + patched slots and refuses
 //    debugger-traced processes (and, in strict mode, root/emulator).
 //
-// HTTPS: Android Java transport (QpairClient) via JNI callback,
-// so native builds the request and moves bytes through a JNI transport
-// (HttpURLConnection) - secrets still originate and end in native code.
+// HTTPS: static libcurl + mbedTLS in native code (curl_transport.cpp);
+// Java HttpURLConnection is fallback only when curl cannot start.
 #include <jni.h>
 
 #include <cstdint>
@@ -314,7 +313,7 @@ HttpResult httpPostJavaFallback(JNIEnv* env, const std::string& url, const std::
 // configured. TLS/pin/network/too-large failures fail closed, never retry
 // via Java (avoids pin bypass and duplicate POSTs).
 HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& k2, const std::string& body) {
-#ifdef QPAIR_TEST_ENDPOINT
+#ifdef QPAIR_ALLOW_INSECURE_LOCAL
   const bool allowHttpLoopback = true;
 #else
   const bool allowHttpLoopback = false;
@@ -322,13 +321,13 @@ HttpResult httpPost(JNIEnv* env, const std::string& url, const std::string& k2, 
   auto r = qpair::transport::postJson(url, k2, body, allowHttpLoopback);
   using S = qpair::transport::Status;
   if (r.status == S::Ok) {
-#ifdef QPAIR_TEST_ENDPOINT
+#ifdef QPAIR_ALLOW_INSECURE_LOCAL
     std::fprintf(stderr, "QPAIR_TRANSPORT=curl\n");
 #endif
     return {(int)r.httpCode, r.body, true};
   }
   if ((r.status == S::InitFailed || r.status == S::CaUnavailable) && !qpair::transport::pinConfigured()) {
-#ifdef QPAIR_TEST_ENDPOINT
+#ifdef QPAIR_ALLOW_INSECURE_LOCAL
     std::fprintf(stderr, "QPAIR_TRANSPORT=java-fallback\n");
 #endif
     return httpPostJavaFallback(env, url, k2, body);
