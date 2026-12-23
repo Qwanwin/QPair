@@ -20,3 +20,4 @@ qpair_config.h
 __pycache__/
 *.pyc
 *.p12
+.cache/
