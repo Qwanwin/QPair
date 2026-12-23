@@ -3,7 +3,7 @@
 # License on the host (10.0.2.2). Run by CI after the emulator boots;
 # also runnable locally with an emulator/device attached and
 # qpair.jar + raw sample APK inputs present.
-set -euo pipefail
+set -euox pipefail
 cd "$(dirname "$0")/.."
 
 PKG=io.qpair.sample
