@@ -86,6 +86,8 @@ if dump_ui | grep -qE 'License key|License required'; then
   echo "FAIL: default flow exposed a license-entry UI" >&2; exit 1
 fi
 echo "automatic activation OK"
+adb logcat -d | grep -q 'QPAIR_TRANSPORT=curl' || { echo 'FAIL: native curl transport marker not in logcat'; adb logcat -d | grep QPAIR_TRANSPORT || true; exit 1; }
+echo "native curl transport OK"
 echo "native-link: sample library must report ExecuteProgram=0"
 adb logcat -d | grep -E "QPairSample.*ExecuteProgram=0" || { echo "FAIL: no QPairSample ExecuteProgram=0 log"; adb logcat -d | tail -n 80; exit 1; }
 adb logcat -d | grep method-vm || true
