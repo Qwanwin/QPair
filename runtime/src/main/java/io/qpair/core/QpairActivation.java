@@ -79,7 +79,14 @@ final class QpairActivation {
         envelope.getString("iv"), envelope.getString("ciphertext"),
         envelope.getString("signature"));
     try {
-      return new String(payload, StandardCharsets.UTF_8);
+      JSONObject payloadJson = new JSONObject(new String(payload, StandardCharsets.UTF_8));
+      String license = payloadJson.getString("license");
+      if (license.isEmpty() || payloadJson.optLong("expiresAt", 0) <= timestamp
+          || !nonce.equals(envelope.optString("nonce", ""))) {
+        throw new IllegalStateException("LICENSE: activation response was invalid");
+      }
+      Qpair.saveAutomaticLicense(context, state, license);
+      return license;
     } finally {
       Arrays.fill(payload, (byte) 0);
     }
