@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # QPair build - ARM Android only (arm64-v8a + armeabi-v7a). No Linux desktop target.
-# Requires: JDK 17+, Android SDK + NDK, python3.
+# Requires: JDK 17+, Android SDK + NDK, python3, cmake, curl (build-time only;
+# static libcurl+mbedTLS are linked into libqpair.so, zero consumer setup).
 # Usage: ANDROID_HOME=/path/to/sdk ./build.sh
 # Outputs: dist/qpair.jar (Android packer tool), build/android/lib/<arm-abi>/libqpair.so,
 #          dist/sample-qpair-protected.apk/.apks (protected only; raw sample stays in build/).
@@ -118,12 +119,19 @@ else
   for spec in "arm64-v8a:aarch64-linux-android26" \
               "armeabi-v7a:armv7a-linux-androideabi26"; do
     ABI="${spec%%:*}"; TARGET="${spec##*:}"
-    mkdir -p "build/android/lib/$ABI"
+    DEPS="$PWD/.cache/qpair-native-deps/install-$ABI"
+  bash tools/build_native_deps.sh "$NDK" "$ABI" "$DEPS"
+  PIN_FLAG=""
+  if [ -n "${QPAIR_TLS_PIN:-}" ]; then PIN_FLAG="-DQPAIR_TLS_PIN=\"$QPAIR_TLS_PIN\""; fi
+  mkdir -p "build/android/lib/$ABI"
     "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -fvisibility=hidden \
       -static-libstdc++ -s -Ibuild/generated/android \
-      runtime/src/main/cpp/vm.cpp \
+      runtime/src/main/cpp/vm.cpp runtime/src/main/cpp/curl_transport.cpp -I"$DEPS/include" -ffunction-sections -fdata-sections -Wl,--gc-sections $PIN_FLAG "$DEPS/lib/libcurl.a" "$DEPS/lib/libmbedtls.a" "$DEPS/lib/libmbedx509.a" "$DEPS/lib/libmbedcrypto.a" \
       -o "build/android/lib/$ABI/libqpair.so"
     echo "native $ABI built"
+  ls -lh "build/android/lib/$ABI/libqpair.so"
+  "$NDK_BIN/llvm-readelf" -d "build/android/lib/$ABI/libqpair.so" | grep NEEDED || true
+  mkdir -p build/android/licenses && cp "$DEPS/share/licenses/"* build/android/licenses/
   mkdir -p "build/sample-native/$ABI"
   "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -s sample-android/cpp/qpair_sample.cpp -static-libstdc++ -llog -Wl,-soname,libqpair_sample.so -o "build/sample-native/$ABI/libqpair_sample.so"
   "$NDK_BIN/$TARGET-clang++" -O2 -fPIC -shared -std=c++17 -s tools/fake_libqpair.cpp -static-libstdc++ -Wl,-soname,libqpair.so -o "build/sample-native/$ABI/fake-libqpair.so"
@@ -165,6 +173,7 @@ PY
 mkdir -p build/embedded/io/qpair/core build/embedded/lib
 cp build/android/classes.dex build/embedded/io/qpair/core/classes.dex
 cp -r build/android/lib/. build/embedded/lib/
+mkdir -p build/embedded/META-INF/licenses && cp build/android/licenses/* build/embedded/META-INF/licenses/
 jar uf dist/qpair.jar -C build/embedded .
 echo "[ok] embedded stub dex + libqpair.so + apksig in dist/qpair.jar"
 
