@@ -183,3 +183,7 @@ QPair, keep these credits and license notices intact.
   (GPL-3.0-or-later). See [LICENSE](LICENSE) for the full text.
 - Third-party components bundled or fetched at build time keep their
   own licenses. See [Credits](#credits) for the full list.
+
+## Support
+
+If QPair saves you time, you can [buy me a coffee on Ko-fi](https://ko-fi.com/qwanwin).
