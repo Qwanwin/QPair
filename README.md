@@ -49,7 +49,14 @@ app activates itself on first launch. No setup, no license key to type.
 java -jar qpair.jar -f app.apk
 java -jar qpair.jar -f app.apks
 java -jar qpair.jar -f app.apk --apks
+java -jar qpair.jar --trace app-qpair.apk
 ```
+
+`--trace` checks an already protected APK or APKS for leaks: a single
+encrypted blob, no backend strings in the dex, assets or native
+library, only the two expected native exports, and the INTERNET
+permission the activation flow needs. It also runs automatically
+during packing, before the build is registered.
 
 The protected file is written next to the input with a shareable
 `log.txt`. The first pack creates a signing keystore; back up
