@@ -1,0 +1,18 @@
+<!--
+Created by Qwanwin
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="QPair logo">
+  <defs>
+    <linearGradient id="g" x1="8" y1="58" x2="56" y2="6" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C3AED"/>
+      <stop offset=".55" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 4.5 52 11.5v17c0 14-8.6 24.4-20 31C20.6 52.9 12 42.5 12 28.5v-17Z"
+        fill="none" stroke="url(#g)" stroke-width="4.6" stroke-linejoin="round"/>
+  <circle cx="29.5" cy="29.5" r="10.5" fill="none" stroke="url(#g)" stroke-width="5"/>
+  <path d="M36.5 36.5 45 45" fill="none" stroke="url(#g)" stroke-width="5" stroke-linecap="round"/>
+  <path d="M23.5 29.8l4.2 4.2 8-8.6" fill="none" stroke="url(#g)" stroke-width="5"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

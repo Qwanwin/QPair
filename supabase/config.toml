@@ -1,0 +1,9 @@
+#
+# Created by Qwanwin
+#
+
+[functions.register-build]
+verify_jwt = false
+
+[functions.activate-license]
+verify_jwt = false

@@ -1,0 +1,5 @@
+#
+# Created by Qwanwin
+#
+
+{"name":"Live probe v3","on":{"workflow_dispatch":{}},"jobs":{"probe":{"runs-on":"ubuntu-latest","steps":[{"uses":"actions/checkout@v4"},{"name":"PostgREST named POST qpair_get_key_v3 exact client params","run":"URL=$(grep '^supabase.url=' config/release.properties | cut -d= -f2-); KEY=$(grep '^supabase.publishable_key=' config/release.properties | cut -d= -f2-); echo POST $URL/rest/v1/rpc/qpair_get_key_v3; CODE=$(curl -sS -o /tmp/out.json -w '%{http_code}' -X POST $URL/rest/v1/rpc/qpair_get_key_v3 -H \"apikey: $KEY\" -H \"Authorization: Bearer $KEY\" -H 'Content-Type: application/json' -d '{\"p_app_id\":\"verify-nonexistent\",\"p_build_hash\":\"verify\",\"p_c\":\"verify\",\"p_device_id\":\"verify\",\"p_license_key\":\"VERIFY-NONEXISTENT\",\"p_platform\":\"android\",\"p_sig_hash\":\"verify\"}'); echo HTTP $CODE; cat /tmp/out.json; echo; if grep -q PGRST202 /tmp/out.json; then echo FAIL-schema-cache; exit 1; fi; grep -q request_not_found /tmp/out.json && echo OK-named-POST-resolved-function-executed"}]}}}

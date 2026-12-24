@@ -1,0 +1,126 @@
+#
+# Created by Qwanwin
+#
+
+name: build
+
+on:
+  push:
+    branches: [main, qpair-android]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      QPAIR_SUPABASE_URL: http://127.0.0.1:8765
+      QPAIR_ANDROID_SUPABASE_URL: http://10.0.2.2:8765
+      QPAIR_SUPABASE_ANON_KEY: qpair-test-anon-key-not-a-secret
+      QPAIR_ALLOW_INSECURE_LOCAL: "1"
+      QPAIR_REQUIRE_ANDROID: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Show Android SDK/NDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-}"
+          ls "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platforms"
+          ls "$ANDROID_HOME/ndk" || true
+      - name: Build ARM Android (packer + APK/APKS, mock license server)
+        run: |
+          bash ./build.sh
+      - name: Verify ARM-only artifacts
+        run: |
+          test -f build/android/lib/arm64-v8a/libqpair.so
+          test -f build/android/lib/armeabi-v7a/libqpair.so
+          test ! -e build/android/lib/x86_64
+          test ! -e build/android/lib/x86
+          test -f dist/qpair.jar
+          test ! -e dist/sample.apk
+          test ! -e dist/sample.apks
+          unzip -l dist/sample-qpair-protected.apk | grep -q 'lib/arm64-v8a/libqpair.so'
+          unzip -l dist/sample-qpair-protected.apk | grep -q 'lib/armeabi-v7a/libqpair.so'
+          ! unzip -l dist/sample-qpair-protected.apk | grep -qE 'lib/(x86|x86_64)/'
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v5
+
+        with:
+          name: qpair-test-inputs
+          path: |
+            dist/qpair.jar
+            build/sample.apk
+            build/sample_kill.apk
+            build/qpair-test-signing.pk8.b64
+            build/classes/QpairTestEnvelope.class
+            dist/fake-libqpair.so
+          if-no-files-found: error
+
+
+  emulator-vm:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download packed sample
+        uses: actions/download-artifact@v5
+        with:
+          name: qpair-test-inputs
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run packed sample in Android emulator (VM)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash tools/emulator_test.sh
+
+
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      QPAIR_SUPABASE_URL: ${{ secrets.QPAIR_SUPABASE_URL }}
+      QPAIR_SUPABASE_ANON_KEY: ${{ secrets.QPAIR_SUPABASE_ANON_KEY }}
+      QPAIR_ACTIVATION_VERIFY_KEY: ${{ vars.QPAIR_ACTIVATION_VERIFY_KEY }}
+      QPAIR_REQUIRE_ANDROID: "1"
+      QPAIR_COMPILE_ONLY: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build and verify release packer/runtime
+        run: bash ./build.sh
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: qpair-release
+          path: |
+            dist/qpair.jar
+          if-no-files-found: error

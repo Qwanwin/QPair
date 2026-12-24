@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<!--
+Created by Qwanwin
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QPair - Quick PairIP Protection</title>
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<meta name="description" content="QPair (Quick PairIP Protection) protects Android apps with encrypted dex, a native runtime, server-issued keys and signature binding. One jar, zero setup.">
+<script>
+(function(){var t=localStorage.getItem("qpair-theme");if(!t){t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}document.documentElement.dataset.theme=t})();
+</script>
+<style>
+:root{
+--vp-c-bg:#ffffff;--vp-c-bg-alt:#f6f6f7;--vp-c-bg-soft:#f6f6f7;--vp-c-bg-elv:#ffffff;
+--vp-c-divider:#e2e2e3;--vp-c-text-1:#3c3c43;--vp-c-text-2:#67676c;--vp-c-text-3:#929295;
+--vp-c-brand-1:#3451b2;--vp-c-brand-2:#3a5ccc;--vp-c-brand-3:#5672cd;--vp-c-brand-soft:rgba(100,108,255,.14);
+--vp-button-brand-bg:#3451b2;--vp-button-brand-hover-bg:#3a5ccc;--vp-button-brand-text:#ffffff;
+--vp-button-alt-bg:#ebebef;--vp-button-alt-hover-bg:#e4e4e9;--vp-button-alt-text:#3c3c43;
+--vp-code-bg:#f6f6f7;--vp-code-block-bg:#161618;--vp-code-block-text:#e6e6e7;
+--vp-tip-bg:rgba(100,108,255,.12);--vp-warning-bg:rgba(234,179,8,.14);--vp-warning-text:#915930;
+--vp-nav-bg:rgba(255,255,255,.8);--vp-shadow:0 12px 32px rgba(0,0,0,.1);
+}
+html[data-theme="dark"]{
+--vp-c-bg:#1b1b1f;--vp-c-bg-alt:#161618;--vp-c-bg-soft:#202127;--vp-c-bg-elv:#202127;
+--vp-c-divider:#2e2e32;--vp-c-text-1:#dfdfd6;--vp-c-text-2:#98989f;--vp-c-text-3:#6a6a71;
+--vp-c-brand-1:#a8b1ff;--vp-c-brand-2:#5c73e7;--vp-c-brand-3:#3e63dd;--vp-c-brand-soft:rgba(100,108,255,.16);
+--vp-button-brand-bg:#3e63dd;--vp-button-brand-hover-bg:#5c73e7;--vp-button-brand-text:#ffffff;
+--vp-button-alt-bg:#32363f;--vp-button-alt-hover-bg:#414853;--vp-button-alt-text:#dfdfd6;
+--vp-code-bg:#202127;--vp-code-block-bg:#161618;--vp-code-block-text:#e6e6e7;
+--vp-tip-bg:rgba(100,108,255,.16);--vp-warning-bg:rgba(234,179,8,.16);--vp-warning-text:#e8c07d;
+--vp-nav-bg:rgba(27,27,31,.8);--vp-shadow:0 12px 32px rgba(0,0,0,.4);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--vp-c-bg);color:var(--vp-c-text-1);
+font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+font-size:16px;line-height:1.7;-webkit-font-smoothing:antialiased}
+a{color:var(--vp-c-brand-1);text-decoration:none}
+a:hover{text-decoration:underline}
+
+/* Nav */
+.nav{position:fixed;top:0;left:0;right:0;z-index:50;height:64px;
+background:var(--vp-nav-bg);backdrop-filter:saturate(180%) blur(12px);
+border-bottom:1px solid var(--vp-c-divider)}
+.nav-inner{max-width:1440px;margin:0 auto;height:64px;padding:0 32px;
+display:flex;align-items:center;gap:24px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:600;font-size:16px;color:var(--vp-c-text-1)}
+.logo:hover{text-decoration:none}
+.logo-mark{width:30px;height:30px;display:block}
+.nav-links{display:flex;gap:28px;margin-left:auto;font-size:14px;font-weight:500}
+.nav-links a{color:var(--vp-c-text-1)}
+.nav-links a:hover{color:var(--vp-c-brand-1);text-decoration:none}
+.nav-tools{display:flex;align-items:center;gap:14px;margin-left:auto}
+.icon-btn{width:36px;height:36px;border-radius:8px;border:0;background:transparent;cursor:pointer;
+display:grid;place-items:center;color:var(--vp-c-text-2)}
+.icon-btn:hover{background:var(--vp-c-bg-soft);color:var(--vp-c-text-1)}
+.icon-btn svg{width:20px;height:20px;fill:currentColor}
+.sun{display:none}html[data-theme="dark"] .sun{display:block}html[data-theme="dark"] .moon{display:none}
+
+/* Hero */
+.hero{max-width:1152px;margin:0 auto;padding:160px 24px 64px;
+display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center}
+.hero-name{font-size:56px;line-height:64px;font-weight:700;letter-spacing:-.5px;margin:0;
+background:linear-gradient(120deg,#7C3AED 10%,#3B82F6 55%,#06B6D4);
+-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.hero-text{font-size:56px;line-height:64px;font-weight:700;letter-spacing:-.5px;margin:0;color:var(--vp-c-text-1)}
+.hero-tagline{font-size:24px;line-height:36px;font-weight:500;color:var(--vp-c-text-2);margin:12px 0 0}
+.hero-actions{display:flex;gap:12px;flex-wrap:wrap;padding-top:32px}
+.btn{display:inline-block;border-radius:20px;padding:0 20px;line-height:38px;font-size:14px;font-weight:600}
+.btn:hover{text-decoration:none}
+.btn-brand{background:var(--vp-button-brand-bg);color:var(--vp-button-brand-text)}
+.btn-brand:hover{background:var(--vp-button-brand-hover-bg)}
+.btn-alt{background:var(--vp-button-alt-bg);color:var(--vp-button-alt-text)}
+.btn-alt:hover{background:var(--vp-button-alt-hover-bg)}
+.hero-image{display:grid;place-items:center;position:relative}
+.hero-glow{position:absolute;width:320px;height:320px;border-radius:50%;
+background:linear-gradient(-45deg,#7C3AED 20%,#06B6D4 80%);filter:blur(72px);opacity:.55}
+.hero-shield{position:relative;width:280px;height:280px}
+
+/* Features */
+.features{max-width:1152px;margin:0 auto;padding:0 24px 96px}
+.features-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.feature{background:var(--vp-c-bg-soft);border:1px solid transparent;border-radius:12px;padding:24px;height:100%}
+.feature:hover{border-color:var(--vp-c-brand-1)}
+.feature-icon{width:48px;height:48px;border-radius:6px;background:var(--vp-c-bg-elv);
+display:grid;place-items:center;font-size:24px;margin-bottom:20px;box-shadow:var(--vp-shadow)}
+.feature h3{margin:0;font-size:16px;font-weight:600;line-height:24px}
+.feature p{margin:8px 0 0;font-size:14px;line-height:24px;font-weight:500;color:var(--vp-c-text-2)}
+
+/* Doc layout */
+.doc{max-width:1440px;margin:0 auto;padding:0 32px 96px;display:grid;
+grid-template-columns:272px minmax(0,1fr);gap:64px}
+.sidebar{position:sticky;top:64px;height:calc(100vh - 64px);overflow-y:auto;
+padding:32px 0 96px;border-right:1px solid var(--vp-c-divider)}
+.sidebar h4{margin:24px 0 8px;font-size:14px;font-weight:700}
+.sidebar h4:first-child{margin-top:0}
+.sidebar a{display:block;padding:4px 0;font-size:14px;font-weight:500;color:var(--vp-c-text-2)}
+.sidebar a:hover{color:var(--vp-c-brand-1);text-decoration:none}
+.content{max-width:784px;padding-top:32px;min-width:0}
+.content h2{margin:48px 0 16px;padding-top:24px;border-top:1px solid var(--vp-c-divider);
+font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.02em;scroll-margin-top:88px}
+.content h2:first-child{margin-top:0;padding-top:0;border-top:0}
+.content h3{margin:32px 0 0;font-size:20px;line-height:28px;font-weight:600;scroll-margin-top:88px}
+.content p,.content li{line-height:28px}
+.content code{background:var(--vp-code-bg);border-radius:4px;padding:3px 6px;
+font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.875em;color:var(--vp-c-brand-1)}
+.codeblock{position:relative;margin:16px 0;border-radius:8px;background:var(--vp-code-block-bg);overflow:hidden}
+.codeblock .lang{position:absolute;top:8px;right:12px;font-size:12px;font-weight:500;color:rgba(235,235,245,.38)}
+.codeblock pre{margin:0;padding:20px 24px;overflow-x:auto}
+.codeblock code{background:none;padding:0;color:var(--vp-code-block-text);font-size:14px;line-height:1.7}
+.custom-block{margin:16px 0;padding:16px;border-radius:8px;font-size:14px;line-height:24px}
+.custom-block p{margin:8px 0 0;line-height:24px}
+.custom-block .title{font-weight:600;margin:0}
+.tip{background:var(--vp-tip-bg)}
+.warning{background:var(--vp-warning-bg);color:var(--vp-warning-text)}
+table{display:block;overflow-x:auto;border-collapse:collapse;margin:20px 0;font-size:14px}
+th,td{border:1px solid var(--vp-c-divider);padding:8px 16px;text-align:left;vertical-align:top;line-height:24px}
+th{background:var(--vp-c-bg-soft);font-weight:600}
+tr:nth-child(2n){background:var(--vp-c-bg-soft)}
+
+/* Footer */
+.footer{border-top:1px solid var(--vp-c-divider);background:var(--vp-c-bg-alt);
+padding:32px 24px;text-align:center;font-size:14px;color:var(--vp-c-text-2)}
+.footer p{margin:4px 0}
+
+@media (max-width:960px){
+.hero{grid-template-columns:1fr;padding-top:128px;text-align:center}
+.hero-actions{justify-content:center}
+.features-grid{grid-template-columns:repeat(2,1fr)}
+.doc{grid-template-columns:1fr;gap:0}
+.sidebar{display:none}
+}
+@media (max-width:640px){
+.nav-inner{padding:0 16px}
+.nav-links{display:none}
+.hero-name,.hero-text{font-size:40px;line-height:48px}
+.hero-tagline{font-size:20px;line-height:30px}
+.hero-shield{width:200px;height:200px}
+.features-grid{grid-template-columns:1fr}
+.doc{padding:0 24px 64px}
+}
+</style>
+</head>
+<body>
+
+<header class="nav">
+<div class="nav-inner">
+<a class="logo" href="#">
+<img class="logo-mark" src="logo.svg" alt="QPair logo">
+QPair
+</a>
+<nav class="nav-links">
+<a href="#quick-start">Guide</a>
+<a href="#features">Features</a>
+<a href="#self-hosting">Self-hosting</a>
+<a href="#faq">FAQ</a>
+<a href="#credits">Credits</a>
+</nav>
+<div class="nav-tools">
+<button class="icon-btn" id="theme-toggle" aria-label="Toggle dark mode">
+<svg class="sun" viewBox="0 0 24 24"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-15v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+<svg class="moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+</button>
+<a class="icon-btn" href="https://github.com/Qwanwin/QPair" aria-label="GitHub">
+<svg viewBox="0 0 24 24"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55v-2.15c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.72-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 1.28.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+</a>
+</div>
+</div>
+</header>
+
+<section class="hero">
+<div>
+<h1 class="hero-name">QPair</h1>
+<p class="hero-text">Quick PairIP Protection</p>
+<p class="hero-tagline">Protect an Android app with one command, install it, and it activates itself. No setup, no license key to type.</p>
+<div class="hero-actions">
+<a class="btn btn-brand" href="#quick-start">Get Started</a>
+<a class="btn btn-alt" href="https://github.com/Qwanwin/QPair">View on GitHub</a>
+</div>
+</div>
+<div class="hero-image">
+<div class="hero-glow"></div>
+<img class="hero-shield" src="logo.svg" alt="QPair logo">
+</div>
+</section>
+
+<section class="features" id="features">
+<div class="features-grid">
+<div class="feature"><div class="feature-icon">🔐</div><h3>Encrypted dex</h3><p>Your classes are packed into one authenticated, opaque blob. The visible dex is only a small stub.</p></div>
+<div class="feature"><div class="feature-icon">🔑</div><h3>Server-issued keys</h3><p>Keys are issued per build and device, rotate daily, and can be revoked. A leaked build can be switched off.</p></div>
+<div class="feature"><div class="feature-icon">✍️</div><h3>Signature binding</h3><p>The runtime reads the signer certificate natively from the APK signing block and binds activation to package, certificate, build and device. Re-signing and signature-killer hooks fail closed.</p></div>
+<div class="feature"><div class="feature-icon">🧩</div><h3>Method virtualization</h3><p>Selected methods run on a native VM instead of plain Dalvik bytecode. Risky SDK and generated classes are excluded automatically.</p></div>
+<div class="feature"><div class="feature-icon">⚙️</div><h3>Native runtime</h3><p>Network and key handling live in a native library with obfuscated strings. The Java stub never sees backend details.</p></div>
+<div class="feature"><div class="feature-icon">⚡</div><h3>Fast relaunch</h3><p>After the first activation, a valid cached key opens the app immediately while refresh happens in the background.</p></div>
+</div>
+</section>
+
+<div class="doc">
+<aside class="sidebar">
+<h4>Guide</h4>
+<a href="#quick-start">Quick start</a>
+<a href="#split-apks">Split APKs</a>
+<a href="#requirements">Requirements</a>
+<h4>Reference</h4>
+<a href="#cli-options">CLI options</a>
+<a href="#exclude-rules">Exclude rules</a>
+<h4>Self-hosting</h4>
+<a href="#self-hosting">Run your own backend</a>
+<h4>More</h4>
+<a href="#faq">FAQ</a>
+<a href="#honest-limits">Honest limits</a>
+<a href="#credits">Credits</a>
+<a href="#license">License</a>
+</aside>
+
+<main class="content">
+<h2 id="quick-start">Quick start</h2>
+<div class="codeblock"><span class="lang">bash</span><pre><code>java -jar qpair.jar -f app.apk
+java -jar qpair.jar -f app.apks
+java -jar qpair.jar -f app.apk --apks</code></pre></div>
+<p>The protected file is written next to the input, with a <code>log.txt</code> you can share safely. It never contains keys or passwords. The first pack creates a signing keystore for you. Back up <code>qpair.jks</code> and <code>keystore.properties</code> together and keep them private. If you lose them, updates signed with a new key cannot install over the old app.</p>
+<div class="custom-block tip"><p class="title">TIP</p><p>QPair targets ARM Android only (<code>arm64-v8a</code> and <code>armeabi-v7a</code>). No Android SDK is needed to pack.</p></div>
+
+<h2 id="split-apks">Split APKs</h2>
+<p>With <code>--apks</code>, a single APK becomes a bundle with <code>base.apk</code> plus <code>config.arm64_v8a.apk</code> style ABI splits, signed with the same key. Input bundles keep their original split structure. Install the whole bundle with an APKS installer, not the base alone, or native libraries will be missing.</p>
+<p>Your app's own native libraries are not edited. They are copied byte for byte, with their original zip timestamps. QPair only adds its own runtime library.</p>
+
+<h2 id="requirements">Requirements in the protected app</h2>
+<ul>
+<li>Internet access for first activation and key refresh. QPair adds the <code>INTERNET</code> permission if it is missing.</li>
+<li>ARM device or emulator image. x86 builds are not produced.</li>
+<li>Reinstall cleanly when the signing key changes. Android will refuse an update signed with a different certificate.</li>
+</ul>
+
+<h2 id="cli-options">CLI options</h2>
+<table>
+<tr><th>Option</th><th>Meaning</th></tr>
+<tr><td><code>-f, --input &lt;apk|apks&gt;</code></td><td>Input file to protect.</td></tr>
+<tr><td><code>-o, --output &lt;file&gt;</code></td><td>Output file. Defaults to <code>&lt;name&gt;-qpair.apk</code> or <code>.apks</code> next to the input.</td></tr>
+<tr><td><code>--apks</code></td><td>Write an APKS bundle with generated ABI splits.</td></tr>
+<tr><td><code>--strict</code></td><td>Strict checks, including online-only key resolution and environment checks.</td></tr>
+<tr><td><code>--keystore &lt;file&gt;</code></td><td>Use your own release keystore instead of the generated one.</td></tr>
+<tr><td><code>--native-link</code></td><td>Opt in to patching target libraries to load the runtime first. Off by default because untouched libraries are more compatible.</td></tr>
+</table>
+
+<h2 id="exclude-rules">Exclude rules</h2>
+<p>Some SDKs break when their methods are virtualized, so QPair ships a built-in risk list covering common analytics, ads, payment, maps, ML, game engine and framework packages. Methods in those classes stay as normal code inside the encrypted dex. To add your own, put an <code>exclude-classes.rules</code> file next to the jar, one prefix per line:</p>
+<div class="codeblock"><span class="lang">text</span><pre><code>Lcom/example/sdk/.*
+Lkotlinx/coroutines/.*</code></pre></div>
+
+<h2 id="self-hosting">Self-hosting</h2>
+<div class="custom-block warning"><p class="title">WARNING</p><p>The hosted backend belongs to the project owner, runs on a free plan, and only serves the owner's own builds. It is best effort only: quotas and rate limits apply, there is no uptime guarantee, and it may be paused or stopped at any time. Do not depend on it for production or many users. Build QPair yourself and run it on your own server.</p></div>
+<p>A self-host jar carries no backend at all: run <code>java -jar qpair.jar init</code> to write your own values into <code>config/release.properties</code>, or pass <code>--config</code> on the pack command and protected apps will use your backend.</p>
+<ol>
+<li>Create your own Supabase project, run the whole <code>supabase/setup.sql</code> file once in the SQL editor, then deploy the <code>register-build</code> and <code>activate-license</code> Edge Functions with the Supabase CLI (<code>supabase functions deploy register-build --no-verify-jwt</code> and the same for activate-license). Generate an RSA keypair with openssl, set <code>QPAIR_ACTIVATION_SIGNING_KEY</code> to the private key and <code>QPAIR_RATE_LIMIT_SALT</code> to a random value in function secrets; the public half is the activation verify key the jar asks for.</li>
+<li>Optionally deploy the Cloudflare Worker in <code>cloudflare/worker.js</code> as an edge front for your project.</li>
+<li>Run <code>java -jar qpair.jar init</code> and enter your project URL, publishable key, activation verify key and optional edge URL. It writes <code>config/release.properties</code>; pack with <code>--config &lt;file&gt;</code> if you keep it elsewhere.</li>
+<li>Or build the self-host jar yourself with JDK 17, Android SDK and NDK:</li>
+</ol>
+<div class="codeblock"><span class="lang">bash</span><pre><code>QPAIR_SELFHOST=1 ./build.sh</code></pre></div>
+<h3>Creating your database, step by step</h3>
+<p>QPair needs one Supabase project of your own. The free plan is enough to start. You do not design any tables yourself: one SQL file creates everything.</p>
+<ol>
+<li>Create a Supabase account and a new project. Pick a region near your users and save the database password Supabase shows you; QPair never needs that password, it is only for your own dashboard access.</li>
+<li>Open <strong>SQL Editor</strong> in the project dashboard, choose <strong>New query</strong>, paste the whole <code>supabase/setup.sql</code> file from this repo, and press <strong>Run</strong>. It creates the license, build, activation, challenge, request, program and audit tables, turns on row level security, and installs the register, activate and daily key RPC functions. Running it again is safe; it does not wipe existing builds or licenses.</li>
+<li>Check <strong>Table Editor</strong>: you should see tables whose names start with <code>qpair_</code>. If the editor reports an error, fix that first and run the file again before continuing; a half-installed schema fails later as confusing activation errors.</li>
+<li>Deploy the two Edge Functions from a clone of this repo with the Supabase CLI, linked to your project: <code>supabase link --project-ref YOUR_PROJECT_REF</code>, then <code>supabase functions deploy register-build --no-verify-jwt</code> and <code>supabase functions deploy activate-license --no-verify-jwt</code>. JWT verification stays off because the functions check the publishable key and request signatures themselves.</li>
+<li>Generate your activation signing keypair on your own machine: <code>openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out qpair-signing.pem</code>. Store the private key in function secrets with <code>supabase secrets set QPAIR_ACTIVATION_SIGNING_KEY="$(cat qpair-signing.pem)"</code> and a random rate limit salt with <code>supabase secrets set QPAIR_RATE_LIMIT_SALT="$(openssl rand -hex 32)"</code>. The service role key is injected by Supabase itself; never copy it into the jar, an APK, or a chat.</li>
+<li>Export the public half as base64: <code>openssl pkey -in qpair-signing.pem -pubout -outform DER | base64 -w0</code>. That string is your activation verify key. In the dashboard under <strong>Settings, API</strong>, copy the project URL and the publishable key. Those three public values are all the jar needs.</li>
+<li>Run <code>java -jar qpair.jar init</code>, enter the project URL, publishable key and verify key, skip the edge URL unless you deployed the optional Cloudflare Worker, then pack a small test app and open it twice on a phone. First open registers and activates against your project; you can watch the rows appear in <code>qpair_builds</code> and <code>qpair_auto_activations</code>.</li>
+</ol>
+<h4>Code examples</h4>
+<p>Verify the schema after running <code>setup.sql</code>, in the SQL editor:</p>
+<div class="codeblock"><span class="lang">sql</span><pre><code>select table_name from information_schema.tables
+where table_schema = 'public' and table_name like 'qpair_%'
+order by table_name;
+
+select proname from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname like 'qpair_%'
+order by proname;</code></pre></div>
+<p>Deploy the functions and set the secrets from a clone of this repo:</p>
+<div class="codeblock"><span class="lang">bash</span><pre><code>supabase link --project-ref YOUR_PROJECT_REF
+supabase functions deploy register-build --no-verify-jwt
+supabase functions deploy activate-license --no-verify-jwt
+
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out qpair-signing.pem
+supabase secrets set QPAIR_ACTIVATION_SIGNING_KEY="$(cat qpair-signing.pem)"
+supabase secrets set QPAIR_RATE_LIMIT_SALT="$(openssl rand -hex 32)"
+
+# public half, this becomes activation_verify_key
+openssl pkey -in qpair-signing.pem -pubout -outform DER | base64 -w0; echo</code></pre></div>
+<p>Connect the jar and pack. The init prompts accept the three public values from your dashboard and the command above:</p>
+<div class="codeblock"><span class="lang">bash</span><pre><code>java -jar qpair.jar init
+# Server URL (https://your-project.supabase.co): https://abcd1234.supabase.co
+# Publishable key (public, sb_publishable_...): sb_publishable_xxx
+# Activation verify public key (base64): MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A...
+# Edge URL (optional, press Enter to skip):
+# [init] wrote /path/to/config/release.properties
+
+java -jar qpair.jar -f app.apk
+java -jar qpair.jar --trace app-qpair.apk</code></pre></div>
+<p>The config file init writes looks like this. Public values only, never a service key:</p>
+<div class="codeblock"><span class="lang">properties</span><pre><code>supabase_url=https://abcd1234.supabase.co
+publishable_key=sb_publishable_xxx
+activation_verify_key=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A...
+# edge_url=https://your-edge.example.workers.dev</code></pre></div>
+<p>Non-interactive equivalent, for scripts and CI:</p>
+<div class="codeblock"><span class="lang">bash</span><pre><code>java -jar qpair.jar init --config config/release.properties \
+  --server https://abcd1234.supabase.co \
+  --publishable-key sb_publishable_xxx \
+  --verify-key MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A...
+
+java -jar qpair.jar -f app.apk --config config/release.properties</code></pre></div>
+<p>After the first phone open, confirm registration and activation landed in your database:</p>
+<div class="codeblock"><span class="lang">sql</span><pre><code>select package_name, created_at from public.qpair_builds
+order by created_at desc limit 5;
+
+select build_id, first_seen_at from public.qpair_auto_activations
+order by first_seen_at desc limit 5;</code></pre></div>
+<h4>What is inside the database, and keeping it in sync</h4>
+<p>Your database and your jar are two halves of one protocol, so they must come from the same QPair version. Use <code>supabase/setup.sql</code> and the Edge Functions from the same repo checkout as the jar you pack with. When you update the jar, run the new <code>setup.sql</code> once more and redeploy both functions; the SQL is safe to re-run and keeps existing builds, licenses and activations.</p>
+<p><code>setup.sql</code> creates ten tables. You never edit them by hand during normal use:</p>
+<ul>
+<li><code>qpair_builds</code>: one row per protected build, with package name, certificate hash, build hash, device cap and the server key share.</li>
+<li><code>qpair_licenses</code>: the licence issued per build, its key hash, expiry, device limit and revoked flag.</li>
+<li><code>qpair_auto_activations</code>: which devices activated which build. This is the table that fills up when a build reaches its device cap.</li>
+<li><code>qpair_activations</code> and <code>qpair_attempts</code>: per-licence device records and activation attempt history.</li>
+<li><code>qpair_challenges</code> and <code>qpair_requests</code>: one-time challenges and request counters behind anti-replay, quota and pooling checks.</li>
+<li><code>qpair_programs</code>: virtualized method programs served per build and key day.</li>
+<li><code>qpair_zero_setup_nonces</code> and <code>qpair_zero_setup_audit</code>: replay protection and an audit trail for registration and activation.</li>
+</ul>
+<p>It also installs the RPC functions the app and functions call: <code>qpair_register_build</code> when the jar packs an app, <code>qpair_activate_build</code> on first launch, and <code>qpair_get_key_v3</code> for the daily rotating key. Row level security is on and direct table access for anon and authenticated roles is revoked, so the publishable key can only reach these functions, never read the tables.</p>
+<p>Three values must stay in sync between server and jar config. The project URL and publishable key in <code>config/release.properties</code> must belong to the project where you ran <code>setup.sql</code>. The <code>activation_verify_key</code> in the config must be the public half of the <code>QPAIR_ACTIVATION_SIGNING_KEY</code> secret in that same project; if you rotate the signing key, update the secret and the config together and repack, because already packed apps verify receipts with the key they were packed with. The optional <code>edge_url</code> must point at a Worker whose origin is that same project.</p>
+<p>To confirm a database is in sync before packing, run the table and function queries from the code examples above, then pack a small app and check that a new row appears in <code>qpair_builds</code> in your project. If registration lands in a different project than the one you are looking at, the config URL is pointing somewhere else.</p>
+<p>Common first-run failures: a <code>PGRST202</code> error means the RPC functions are missing, so run <code>setup.sql</code> again. A 401 during pack or activation means the publishable key in your config does not belong to that project. A receipt verification failure means the verify key in the config is not the public half of the signing key in your secrets. On the free plan a project can pause after inactivity; unpause it in the dashboard and activation works again without repacking.</p>
+<p>That bakes no backend into the jar. Never put a service role key or signing private key in the jar or a protected APK. Only the publishable key and the activation verify key belong in a build.</p>
+
+<h2 id="faq">FAQ</h2>
+<h3>The app shows an activation screen</h3>
+<p>First launch needs network. Check the connection and tap Retry. Repeated taps are safe, attempts are rate limited on the server and the button runs one attempt at a time.</p>
+<h3>Install fails after repacking</h3>
+<p>Usually the signing key changed or only the base split was installed. Uninstall the old build, then install the full bundle.</p>
+<h3>Extract or file features hang</h3>
+<p>Make sure the ABI split is installed with the base. Native libraries live in the split, and helper executables shipped as <code>.so</code> files must stay untouched, which is the default.</p>
+<h3>Can a protected app run fully offline forever?</h3>
+<p>After activation it can relaunch from cache for a limited time. Strict mode requires online checks. This is deliberate, it is what makes revocation and rotation possible.</p>
+
+<h2 id="honest-limits">Honest limits</h2>
+<p>No client protection is absolute. A rooted device with instrumentation can observe an app after it unlocks, and a determined analyst can attack the native runtime directly. QPair is built to make the cheap paths fail: re-signing, signature-killer tools, dex dumping from the file, and sharing a build beyond its activation. Combined with server revocation, a break can be contained instead of being permanent.</p>
+
+<h2 id="credits">Credits</h2>
+<p>QPair is built on open-source work by other people. Credit and thanks to the authors and maintainers of these dependencies:</p>
+<table>
+<tr><th>Dependency</th><th>Used for</th><th>License</th></tr>
+<tr><td><a href="https://curl.se/">libcurl</a> 8.24.0 by the curl project</td><td>HTTPS transport in the native runtime</td><td>curl license</td></tr>
+<tr><td><a href="https://github.com/Mbed-TLS/mbedtls">mbedTLS</a> 3.6.8 by Arm</td><td>TLS for libcurl</td><td>Apache-2.0</td></tr>
+<tr><td><a href="https://github.com/llxiaoyuan/oxorany">oxorany</a> by llxiaoyuan (Chase)</td><td>Compile-time string and constant obfuscation, vendored as-is</td><td>MIT</td></tr>
+<tr><td><a href="https://github.com/google/smali">dexlib2</a> 2.5.2 by Ben Gruver and the smali project</td><td>Reading and rewriting dex in the packer</td><td>BSD-3-Clause</td></tr>
+<tr><td>apksig 8.7.3 by the Android Open Source Project</td><td>APK signing and verification</td><td>Apache-2.0</td></tr>
+<tr><td><a href="https://github.com/google/guava">Guava</a> 31.1 by Google</td><td>dexlib2 dependency</td><td>Apache-2.0</td></tr>
+<tr><td>ANTLR runtime 3.5.2 by Terence Parr and contributors</td><td>dexlib2 dependency</td><td>BSD-3-Clause</td></tr>
+<tr><td>JSR 305 3.0.2</td><td>dexlib2 dependency</td><td>Apache-2.0</td></tr>
+</table>
+
+<h2 id="license">License</h2>
+<p>QPair is licensed under <strong>GPL-3.0-or-later</strong>. Third-party components keep their own licenses, see <a href="#credits">Credits</a>.</p>
+</main>
+</div>
+
+<footer class="footer">
+<p>Released under the GPL-3.0-or-later License.</p>
+<p>QPair - Quick PairIP Protection - Created by Qwanwin</p>
+</footer>
+
+<script>
+document.getElementById("theme-toggle").addEventListener("click",function(){
+var next=document.documentElement.dataset.theme==="dark"?"light":"dark";
+document.documentElement.dataset.theme=next;
+localStorage.setItem("qpair-theme",next);
+});
+</script>
+</body>
+</html>

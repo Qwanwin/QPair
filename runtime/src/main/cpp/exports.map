@@ -1,0 +1,7 @@
+{
+  global:
+    ExecuteProgram;
+    JNI_OnLoad;
+  local:
+    *;
+};

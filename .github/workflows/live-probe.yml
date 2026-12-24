@@ -1,0 +1,46 @@
+#
+# Created by Qwanwin
+#
+
+name: live-probe
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Assert live activate-license contract
+        run: |
+          python3 - <<'PY'
+          import json,urllib.request,urllib.error,base64,os,time,uuid,subprocess,sys
+          cfg={}
+          for l in open('config/release.properties'):
+           if '=' in l and not l.startswith('#'):
+            k,v=l.strip().split('=',1);cfg[k]=v
+          url=cfg['supabase_url']+'/functions/v1/activate-license'
+          key=cfg['publishable_key']
+          def post(name,body,headers=None):
+           h={'Content-Type':'application/json','apikey':key,'Authorization':'Bearer '+key}
+           if headers is not None:h=headers
+           req=urllib.request.Request(url,data=json.dumps(body).encode(),headers=h,method='POST')
+           try:
+            with urllib.request.urlopen(req,timeout=25) as r:
+             d=r.read();print(name,r.status,d[:400],flush=True);return r.status,d
+           except urllib.error.HTTPError as e:
+            d=e.read();print(name,e.code,d[:400],flush=True);return e.code,d
+          fails=[]
+          def check(name,got,want,needle):
+           if got[0]!=want or needle not in got[1].decode(errors='ignore'):fails.append((name,got[0],want,needle))
+          check('empty',post('empty',{}),400,'invalid_request')
+          check('noauth',post('noauth',{},{'Content-Type':'application/json'}),401,'client_not_allowed')
+          subprocess.run('openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /tmp/k.pem 2>/dev/null && openssl pkey -in /tmp/k.pem -pubout -outform DER -out /tmp/k.der 2>/dev/null',shell=True,check=True)
+          spki=open('/tmp/k.der','rb').read()
+          b64u=lambda b:base64.urlsafe_b64encode(b).decode().rstrip('=')
+          body={'appId':'io.qpair.sample','buildId':str(uuid.uuid4()),'buildHash':'cd'*32,'packageName':'io.qpair.sample','certSha256':'ab'*32,'deviceId':'ef'*32,'devicePublicKey':base64.b64encode(spki).decode(),'nonce':b64u(os.urandom(24)),'timestamp':int(time.time())}
+          check('exact_fakebuild',post('exact_fakebuild',body),403,'activation_rejected')
+          if fails:
+           print('FAIL',fails);sys.exit(1)
+          print('live activate-license contract OK')
+          PY

@@ -1,0 +1,17 @@
+//
+// Created by Qwanwin
+//
+
+package io.qpair.core;
+
+import android.app.Service;
+import android.content.Intent;
+import android.os.IBinder;
+
+public final class QpairService extends Service {
+    @Override public IBinder onBind(Intent intent) { return null; }
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        stopSelf(startId);
+        return START_NOT_STICKY;
+    }
+}
