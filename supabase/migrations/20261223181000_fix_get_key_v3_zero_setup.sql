@@ -2,7 +2,7 @@
 -- Created by Qwanwin
 --
 
-create or replace function public.qpair_get_key_v3(p_app_id text, p_license_key text, p_device_id text, p_platform text, p_sig_hash text, p_build_hash text, p_c text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+create or replace function public.qpair_get_key_v3(p_app_id text, p_license_key text, p_device_id text, p_platform text, p_sig_hash text, p_build_hash text, p_c text) returns jsonb language plpgsql security definer set search_path = public, extensions as $qpair$
 declare v_base jsonb; v_derive bytea; v_now timestamptz := now(); v_day_end timestamptz; v_key_id text; v_server bigint; v_expires bigint; v_grace bigint; v_prog record; v_pnonce bytea; v_pwrap bytea; v_phash text := $$$$; v_canon text; v_sig text; v_count int; v_devices int;
 begin
   if p_c is null or length(p_c) < 16 then raise exception $$challenge required$$ using errcode = $$22023$$; end if;
@@ -27,6 +27,6 @@ begin
   v_sig := encode(hmac(convert_to(v_canon, $$UTF8$$), v_derive, $$sha256$$), $$base64$$);
   return v_base || jsonb_build_object($$expires_at$$, v_expires, $$challenge$$, p_c, $$key_id$$, v_key_id, $$server_time$$, v_server, $$grace_until$$, v_grace, $$program_hash$$, v_phash, $$wrapped_program_b64$$, case when v_pwrap is null then $$$$ else encode(v_pwrap, $$base64$$) end, $$program_nonce_b64$$, case when v_pnonce is null then $$$$ else encode(v_pnonce, $$base64$$) end, $$sig_b64$$, v_sig, $$c$$, p_c, $$k$$, v_key_id, $$t$$, v_server, $$e$$, v_expires, $$g$$, v_grace, $$ph$$, v_phash, $$wp$$, case when v_pwrap is null then $$$$ else encode(v_pwrap, $$base64$$) end, $$pn$$, case when v_pnonce is null then $$$$ else encode(v_pnonce, $$base64$$) end, $$s$$, v_sig);
 exception when unique_violation then raise exception $$challenge replay$$ using errcode = $$23505$$;
-end; $$;
+end; $qpair$;
 revoke all on function public.qpair_get_key_v3(text,text,text,text,text,text,text) from public;
 grant execute on function public.qpair_get_key_v3(text,text,text,text,text,text,text) to anon, authenticated;
