@@ -119,12 +119,22 @@ export async function callServiceRpc(
   return { ok: response.ok, data, status: response.status };
 }
 
+export function privateKeyBytes(value: string): Uint8Array {
+  const trimmed = value.trim();
+  if (!trimmed) throw new Error("server configuration unavailable");
+  if (!trimmed.includes("-----BEGIN")) return decodeBase64(trimmed);
+  const match = trimmed.match(
+    /^-----BEGIN PRIVATE KEY-----\s*([A-Za-z0-9+/=\s]+?)\s*-----END PRIVATE KEY-----$/,
+  );
+  if (!match) throw new Error("server configuration unavailable");
+  return decodeBase64(match[1]);
+}
+
 export async function signReceipt(canonical: string): Promise<string> {
   const privateKey = Deno.env.get("QPAIR_ACTIVATION_SIGNING_KEY") ?? "";
-  if (!privateKey) throw new Error("server configuration unavailable");
   const key = await crypto.subtle.importKey(
     "pkcs8",
-    decodeBase64(privateKey),
+    privateKeyBytes(privateKey),
     { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
     false,
     ["sign"],
