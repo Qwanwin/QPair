@@ -38,6 +38,7 @@ final class PackTrace {
       "noitacilppArelliK"
   };
   private static final Set<String> EXPORT_ALLOW = Set.of("ExecuteProgram", "JNI_OnLoad");
+  private static final List<String> SUPPORTED_ABIS = List.of("arm64-v8a", "armeabi-v7a");
 
   static List<String> trace(Path file) throws IOException {
     List<String> findings = new ArrayList<>();
@@ -45,19 +46,41 @@ final class PackTrace {
     String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
     boolean looksApks = name.endsWith(".apks") || (!entries.containsKey("classes.dex")
         && entries.keySet().stream().anyMatch(k -> k.toLowerCase(Locale.ROOT).endsWith(".apk")));
+    Set<String> nativeAbis = new HashSet<>();
+    Set<String> qpairAbis = new HashSet<>();
     if (looksApks) {
       boolean sawBase = false;
       for (Map.Entry<String, byte[]> e : entries.entrySet()) {
         if (!e.getKey().toLowerCase(Locale.ROOT).endsWith(".apk")) continue;
         boolean base = e.getKey().equals("base.apk") || !e.getKey().contains("config.");
         if (base) sawBase = true;
-        traceApk(e.getKey(), readZip(e.getValue(), findings, e.getKey() + "!"), base, findings);
+        traceApk(e.getKey(), readZip(e.getValue(), findings, e.getKey() + "!"), base, findings,
+            nativeAbis, qpairAbis);
       }
       if (!sawBase) findings.add("apks: no base apk found");
+      traceNativePresence("apks", nativeAbis, qpairAbis, findings);
     } else {
-      traceApk(file.getFileName().toString(), entries, true, findings);
+      traceApk(file.getFileName().toString(), entries, true, findings, nativeAbis, qpairAbis);
+      traceNativePresence(file.getFileName().toString(), nativeAbis, qpairAbis, findings);
     }
     return findings;
+  }
+
+  // libqpair.so may live in the base apk or in an ABI config split, so its
+  // presence is judged across the whole bundle. Every supported ABI that
+  // ships native libraries anywhere in the bundle must have a libqpair.so
+  // for that ABI somewhere in the bundle.
+  private static void traceNativePresence(String label, Set<String> nativeAbis,
+      Set<String> qpairAbis, List<String> findings) {
+    if (qpairAbis.stream().noneMatch(SUPPORTED_ABIS::contains)) {
+      findings.add(label + ": libqpair.so missing");
+      return;
+    }
+    for (String abi : SUPPORTED_ABIS) {
+      if (nativeAbis.contains(abi) && !qpairAbis.contains(abi)) {
+        findings.add(label + ": lib/" + abi + "/libqpair.so missing");
+      }
+    }
   }
 
   private static Map<String, byte[]> readZip(byte[] data, List<String> findings, String prefix)
@@ -79,7 +102,7 @@ final class PackTrace {
   }
 
   private static void traceApk(String label, Map<String, byte[]> entries, boolean base,
-      List<String> findings) {
+      List<String> findings, Set<String> nativeAbis, Set<String> qpairAbis) {
     if (base) {
       if (!entries.containsKey("classes.dex")) findings.add(label + ": classes.dex missing");
       byte[] manifest = entries.get("AndroidManifest.xml");
@@ -109,19 +132,18 @@ final class PackTrace {
       }
       if (blobs != 1) findings.add(label + ": expected 1 protected blob, found " + blobs);
     }
-    boolean sawNative = false;
     for (Map.Entry<String, byte[]> e : entries.entrySet()) {
       String path = e.getKey();
       boolean interesting = path.endsWith(".dex") || path.startsWith("assets/")
           || path.endsWith("libqpair.so");
       if (interesting) scanForbidden(label + ":" + path, e.getValue(), findings);
+      if (path.matches("lib/[^/]+/[^/]+\\.so")) {
+        nativeAbis.add(path.split("/")[1]);
+      }
       if (path.matches("lib/[^/]+/libqpair\\.so")) {
-        sawNative = true;
+        qpairAbis.add(path.split("/")[1]);
         traceNative(label + ":" + path, e.getValue(), findings);
       }
-    }
-    if (!sawNative && base && entries.keySet().stream().noneMatch(p -> p.startsWith("lib/"))) {
-      findings.add(label + ": libqpair.so missing");
     }
   }
 
