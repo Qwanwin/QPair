@@ -77,6 +77,8 @@ javac --release 17 -cp build/classes -d build/classes \
   runtime/src/main/java/io/qpair/core/QpairLicenseEnvelope.java \
   tools/tests/QpairLicenseEnvelopeTest.java
 java -cp build/classes QpairLicenseEnvelopeTest
+javac --release 17 -cp build/classes -d build/classes tools/tests/PackTraceTest.java
+java -cp build/classes io.qpair.packer.PackTraceTest
 python3 tools/test_verify_artifact.py
 javac --release 17 -d build/classes tools/QpairTestEnvelope.java
 python3 tools/test_zero_setup.py
