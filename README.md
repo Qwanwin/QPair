@@ -86,11 +86,18 @@ your own values in `config/release.properties` next to the jar and
 protected apps will use your backend. To build that jar, or to build
 against your own backend directly:
 
-1. Create your own Supabase project and run the whole
-   `supabase/setup.sql` file once in the SQL editor. That creates the
-   tables and RPC functions. Then deploy the `register-build` and
-   `activate-license` Edge Functions from `supabase/functions/`, for
-   example with the Supabase CLI from a clone of this repo:
+1. Create your own Supabase project, open `supabase/setup.sql` in this
+   repo, and paste the whole contents of the file into the SQL editor
+   once, then run it. Do not type the file name as a query; that fails
+   with a 42601 syntax error. That creates the tables and RPC
+   functions. Then deploy the `register-build` and `activate-license`
+   Edge Functions. Either paste the standalone files in
+   `supabase/dashboard/` into the dashboard Edge Functions editor
+   (function names exactly `register-build` and `activate-license`,
+   Verify JWT off in each function settings), or use the Supabase CLI
+   from a clone of this repo. The CLI does not run in native Termux
+   on Android (`Unsupported platform: android`); on a phone use the
+   dashboard files, or run the CLI inside a proot Ubuntu.
 
    ```bash
    supabase link --project-ref YOUR_PROJECT_REF
@@ -98,22 +105,28 @@ against your own backend directly:
    supabase functions deploy activate-license --no-verify-jwt
    ```
 
-   Generate your own activation signing keypair and set the function
-   secrets. The private half stays in Supabase secrets only; the
+   Generate your own activation signing keypair and set all three
+   function secrets, in the dashboard under Edge Functions secrets or
+   with the CLI. The private half stays in Supabase secrets only; the
    public half is the `activation_verify_key` the jar asks for.
+   `QPAIR_PUBLISHABLE_KEY` must be the same publishable key you enter
+   in `qpair.jar init`. `QPAIR_ACTIVATION_SIGNING_KEY` accepts the
+   whole `qpair-signing.pem` contents, or the base64 DER form of the
+   same key.
 
    ```bash
    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out qpair-signing.pem
    openssl pkey -in qpair-signing.pem -pubout -outform DER | base64 -w0
+   supabase secrets set QPAIR_PUBLISHABLE_KEY="sb_publishable_xxx"
    supabase secrets set QPAIR_ACTIVATION_SIGNING_KEY="$(cat qpair-signing.pem)"
    supabase secrets set QPAIR_RATE_LIMIT_SALT="$(openssl rand -hex 32)"
    ```
 
    Never put the service role key or signing private key in the jar
    or an APK.
-   In short: create the project, paste the whole `setup.sql` into
-   the SQL editor and run it once, deploy the two functions, set the
-   two secrets, then copy the project URL and publishable key from
+   In short: create the project, paste the contents of `setup.sql`
+   into the SQL editor and run it once, deploy the two functions, set
+   the three secrets, then copy the project URL and publishable key from
    Settings, API in the dashboard. The documentation site has the
    full step by step version with first-run troubleshooting.
 
