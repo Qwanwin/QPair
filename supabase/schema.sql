@@ -106,6 +106,7 @@ begin
      or p_license_key is null or length(p_license_key) < 8
      or length(p_license_key) > 512 then
     raise exception 'invalid license' using errcode = '28000';
+  end if;
 
   p_device_id := coalesce(p_device_id, '');
   p_platform := left(coalesce(p_platform, ''), 64);
